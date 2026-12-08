@@ -19,17 +19,44 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # What this run covers. A line "Walks: test3AWholeSession test4LargestTextInTheDark" in the
+  # newest commit's message limits the run to those walks, on the faster Mac only, and skips the
+  # compile checks: that saves time while one screen is being worked on. Without such a line
+  # everything runs, on both kinds of Mac.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      walks: ${{ steps.read.outputs.walks }}
+      machines: ${{ steps.read.outputs.machines }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the newest commit's message
+        id: read
+        run: |
+          walks="$(git log -1 --pretty=%B | sed -n 's/^Walks:[[:space:]]*//p' | head -1 | tr -cd 'A-Za-z0-9 ')"
+          echo "walks=$walks" >> "$GITHUB_OUTPUT"
+          if [ -n "$walks" ]; then
+            echo "Only these walks, on the faster Mac: $walks"
+            echo 'machines=["macos-latest"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "Everything, on both kinds of Mac"
+            echo 'machines=["macos-15-intel","macos-latest"]' >> "$GITHUB_OUTPUT"
+          fi
+
   mac-build:
+    needs: scope
     strategy:
       fail-fast: false
       matrix:
         # Two kinds of hosted Mac, each with a different Xcode: an Intel one (macOS 15, Xcode 26.3)
-        # and an Apple-silicon one (macOS 26, Xcode 26.6). On 2026-11-24 the Apple-silicon ones
-        # were too short of capacity to start a job; on 2026-12-08 both started at once. If one
-        # kind stops getting machines, take it out of this list rather than wait for it.
-        machine: [macos-15-intel, macos-latest]
+        # and an Apple-silicon one (macOS 26, Xcode 26.6), which is about twice as fast. On
+        # 2026-11-24 the Apple-silicon ones were too short of capacity to start a job; on
+        # 2026-12-08 both started at once. If one kind stops getting machines, take it out of the
+        # lists in the "scope" job rather than wait for it.
+        machine: ${{ fromJSON(needs.scope.outputs.machines) }}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - name: Choose the newest Xcode
@@ -42,25 +69,16 @@ jobs:
           xcodebuild -version
           swift --version
           xcodebuild -showsdks | grep -i ios || true
-      - name: What this run covers
-        id: scope
-        # A line "Walks: test3AWholeSession test4LargestTextInTheDark" in the newest commit's
-        # message limits the run to those walks and skips the compile checks, to save time while
-        # one screen is being worked on. Without such a line everything runs.
-        run: |
-          walks="$(git log -1 --pretty=%B | sed -n 's/^Walks:[[:space:]]*//p' | head -1 | tr -cd 'A-Za-z0-9 ')"
-          echo "walks=$walks" >> "$GITHUB_OUTPUT"
-          if [ -n "$walks" ]; then echo "Only these walks: $walks"; else echo "Everything"; fi
       - name: Build script
         env:
           SCRIVNER_MIN_MACOS: "14"
           SCRIVNER_MIN_XCODE: "16"
-          SCRIVNER_QUICK: ${{ steps.scope.outputs.walks != '' && '1' || '' }}
+          SCRIVNER_QUICK: ${{ needs.scope.outputs.walks != '' && '1' || '' }}
         run: tools/mac-build.sh
       - name: Walk through the app in the simulator
         env:
           SCRIVNER_PRINT_SCREENSHOTS: "1"
-          SCRIVNER_WALKS: ${{ steps.scope.outputs.walks }}
+          SCRIVNER_WALKS: ${{ needs.scope.outputs.walks }}
         run: tools/mac-walkthrough.sh
       - name: Keep the screenshots
         if: always()
