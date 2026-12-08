@@ -1,21 +1,28 @@
 #!/bin/bash
 # Builds the app for the simulator, walks through it the way a person would (the UI tests in
-# App/UITests), and saves a picture of each screen to build/screenshots/.
+# App/UITests), and saves a picture of each screen to build/screenshots-<suite>/.
 #
-#   tools/mac-walkthrough.sh
+#   tools/mac-walkthrough.sh                       the walks on an iPhone
+#   SCRIVNER_SUITE=pad tools/mac-walkthrough.sh    the walks on an iPad
 #
-# Runs on a Mac. The simulated phone is "iPhone 17 Pro" unless SCRIVNER_SIMULATOR names another.
-# SCRIVNER_WALKS="test3AWholeSession test4LargestTextInTheDark" runs only those walks; without it
-# every walk runs. With only some walks run, a session folder may not have been left behind, and
-# that is then not counted as a failure.
-# The log is saved to build/logs/walkthrough-<time>.log, scrubbed like the other logs.
-# The session folders the app wrote in the simulator are copied to build/walkthrough-sessions/ and
-# checked with scrivner-check: what the app writes must be a session folder the checker accepts.
+# Runs on a Mac. There are two suites: "phone" (the default; the walks in WalkthroughTests, on a
+# simulated "iPhone 17 Pro") and "pad" (the walks in PadWalkthroughTests, whose names begin
+# "testPad", on a simulated iPad mini; one is made if the Mac has none). SCRIVNER_SIMULATOR names
+# another simulator.
+# SCRIVNER_WALKS="test3AWholeSession testPad0AStrokeDoesNotMoveThePage" runs only those walks, each
+# in the suite it belongs to; a suite with none of them says so and ends at once. Without it every
+# walk of the suite runs. With only some walks run, a session folder may not have been left
+# behind, and that is then not counted as a failure.
+# The log is saved to build/logs/walkthrough-<suite>-<time>.log, scrubbed like the other logs.
+# The session folders the app wrote in the simulator are copied to
+# build/walkthrough-sessions-<suite>/ and checked with scrivner-check: what the app writes must be
+# a session folder the checker accepts.
 # In the simulator the app keeps a record of what it did (App/Sources/Trace.swift). With
 # SCRIVNER_PRINT_SCREENSHOTS=1 that record is printed, and after a failure so is everything else
 # that says why: each step the walk took with its time, the files the app wrote, where the app
 # was stuck if it stopped answering, and any crash report.
-# Last line: "WALKTHROUGH OK (<n> screenshots; <p> photos and <c> clips looked inside)" or
+# Last line: "WALKTHROUGH OK (<n> screenshots; <p> photos, <c> clips and <k> handwriting pictures
+# looked inside)", "WALKTHROUGH OK (no walks for this suite)" or
 # "WALKTHROUGH FAILED: <why>, log: <path>".
 set -uo pipefail
 
@@ -25,10 +32,36 @@ cd "$ROOT"
 . tools/mac-lib.sh
 use_installed_xcode
 
+SUITE="${SCRIVNER_SUITE:-phone}"
+case "$SUITE" in
+  phone) CLASS="WalkthroughTests"; usual_device="iPhone 17 Pro" ;;
+  pad) CLASS="PadWalkthroughTests"; usual_device="iPad mini (A17 Pro)" ;;
+  *) echo "WALKTHROUGH FAILED: SCRIVNER_SUITE must be phone or pad, not $SUITE"; exit 1 ;;
+esac
+
+# Which walks: every walk of this suite, or those named in SCRIVNER_WALKS that belong to it.
+only=()
+WALKS=""
+for walk in ${SCRIVNER_WALKS:-}; do
+  case "$walk" in
+    testPad*) [ "$SUITE" = "pad" ] || continue ;;
+    *) [ "$SUITE" = "phone" ] || continue ;;
+  esac
+  only+=("-only-testing:ScrivnerUITests/$CLASS/$walk")
+  WALKS="${WALKS:+$WALKS }$walk"
+done
+if [ -n "${SCRIVNER_WALKS:-}" ] && [ -z "$WALKS" ]; then
+  echo "WALKTHROUGH OK (no walks for this suite)"
+  exit 0
+fi
+[ -n "$WALKS" ] || only=("-only-testing:ScrivnerUITests/$CLASS")
+
 mkdir -p build/logs
-LOG="build/logs/walkthrough-$(date +%Y%m%d-%H%M%S).log"
-DEVICE="${SCRIVNER_SIMULATOR:-iPhone 17 Pro}"
-RESULT="build/walkthrough.xcresult"
+LOG="build/logs/walkthrough-$SUITE-$(date +%Y%m%d-%H%M%S).log"
+DEVICE="${SCRIVNER_SIMULATOR:-$usual_device}"
+RESULT="build/walkthrough-$SUITE.xcresult"
+SHOTS="build/screenshots-$SUITE"
+SESSIONS="build/walkthrough-sessions-$SUITE"
 
 fail() {
   echo "WALKTHROUGH FAILED: $1, log: $LOG"
@@ -44,21 +77,60 @@ echo "== app project generation" | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "the app's project could not be generated"
 
 # The newest simulator of that name, by its own identifier, so that the same one can be asked
-# afterwards for the files the app wrote.
-SIMULATOR="$(xcrun simctl list devices available -j 2>>"$LOG" | /usr/bin/python3 -c '
+# afterwards for the files the app wrote. For the iPad suite, when there is none of that name:
+# any iPad mini, then any iPad.
+find_simulator() {
+  xcrun simctl list devices available -j 2>>"$LOG" | /usr/bin/python3 -c '
 import json, re, sys
-want = sys.argv[1]
+want, suite = sys.argv[1], sys.argv[2]
 found = []
 for runtime, devices in json.load(sys.stdin).get("devices", {}).items():
     version = re.search(r"iOS-(\d+)-(\d+)", runtime)
     if not version:
         continue
     for device in devices:
-        if device.get("name") == want and device.get("isAvailable", True):
-            found.append(((int(version.group(1)), int(version.group(2))), device["udid"]))
-print(sorted(found)[-1][1] if found else "")
-' "$DEVICE")"
-[ -n "$SIMULATOR" ] || fail "there is no simulator called $DEVICE"
+        if not device.get("isAvailable", True):
+            continue
+        name = device.get("name", "")
+        if name == want:
+            rank = 3
+        elif suite == "pad" and name.startswith("iPad mini"):
+            rank = 2
+        elif suite == "pad" and name.startswith("iPad"):
+            rank = 1
+        else:
+            continue
+        found.append((rank, (int(version.group(1)), int(version.group(2))), device["udid"], name))
+best = sorted(found)[-1] if found else None
+print(best[2] + " " + best[3] if best else "")
+' "$1" "$SUITE"
+}
+found="$(find_simulator "$DEVICE")"
+if [ -z "$found" ] && [ "$SUITE" = "pad" ]; then
+  # This Mac has no simulated iPad: one is made, on the newest system it has, an iPad mini if it can be.
+  echo "== making a simulated iPad" | tee -a "$LOG"
+  wanted="$(xcrun simctl list -j runtimes 2>>"$LOG" | /usr/bin/python3 -c '
+import json, sys
+runtimes = [r for r in json.load(sys.stdin).get("runtimes", [])
+            if r.get("isAvailable") and r.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
+runtimes.sort(key=lambda r: [int(part) for part in r.get("version", "0").split(".") if part.isdigit()])
+if runtimes:
+    newest = runtimes[-1]
+    pads = [d for d in newest.get("supportedDeviceTypes", []) if d.get("productFamily") == "iPad"]
+    minis = [d for d in pads if d.get("name", "").startswith("iPad mini")]
+    chosen = (minis or pads)[-1] if (minis or pads) else None
+    if chosen:
+        print(chosen["identifier"], newest["identifier"])
+')"
+  if [ -n "$wanted" ]; then
+    # shellcheck disable=SC2086
+    xcrun simctl create "Scrivner iPad" $wanted >>"$LOG" 2>&1 || true
+    found="$(find_simulator "Scrivner iPad")"
+  fi
+fi
+[ -n "$found" ] || fail "there is no simulator called $DEVICE"
+SIMULATOR="${found%% *}"
+DEVICE="${found#* }"
 xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true        # already booted is fine
 xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || fail "the simulator did not start"
 
@@ -127,14 +199,8 @@ print_trace() {
   tail -n 600 "$files/Library/Caches/walk-trace.txt" | cut -c1-300 | scrub
 }
 
-# Which walks: all of them, or the ones named in SCRIVNER_WALKS.
-only=()
-for walk in ${SCRIVNER_WALKS:-}; do
-  only+=("-only-testing:ScrivnerUITests/WalkthroughTests/$walk")
-done
-
-echo "== walkthrough on $DEVICE${SCRIVNER_WALKS:+ (only: $SCRIVNER_WALKS)}" | tee -a "$LOG"
-rm -rf "$RESULT" build/screenshots build/screenshots-raw build/logs/hang-sample-*.txt
+echo "== walkthrough on $DEVICE${WALKS:+ (only: $WALKS)}" | tee -a "$LOG"
+rm -rf "$RESULT" "$SHOTS" "$SHOTS-raw" "$SHOTS-small" build/logs/hang-sample-*.txt
 watch_for_a_hang &
 watcher=$!
 xcodebuild test \
@@ -158,9 +224,9 @@ wait "$watcher" 2>/dev/null
 echo "== screenshots" | tee -a "$LOG"
 count=0
 if [ -d "$RESULT" ]; then
-  xcrun xcresulttool export attachments --path "$RESULT" --output-path build/screenshots-raw >>"$LOG" 2>&1 || true
-  if [ -f build/screenshots-raw/manifest.json ]; then
-    count="$(/usr/bin/python3 - build/screenshots-raw build/screenshots <<'PY'
+  xcrun xcresulttool export attachments --path "$RESULT" --output-path "$SHOTS-raw" >>"$LOG" 2>&1 || true
+  if [ -f "$SHOTS-raw/manifest.json" ]; then
+    count="$(/usr/bin/python3 - "$SHOTS-raw" "$SHOTS" <<'PY'
 import json, os, re, shutil, sys
 raw, out = sys.argv[1], sys.argv[2]
 os.makedirs(out, exist_ok=True)
@@ -189,21 +255,21 @@ PY
 )"
   fi
 fi
-ls build/screenshots 2>/dev/null | tee -a "$LOG"
+ls "$SHOTS" 2>/dev/null | tee -a "$LOG"
 
 # With SCRIVNER_PRINT_SCREENSHOTS=1, a small copy of each picture is also printed as text, so the
 # pictures can be read back out of a log where the files themselves cannot be fetched.
 if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
-  mkdir -p build/screenshots-small
-  for picture in build/screenshots/*.png; do
+  mkdir -p "$SHOTS-small"
+  for picture in "$SHOTS"/*.png; do
     [ -f "$picture" ] || continue
-    small="build/screenshots-small/$(basename "${picture%.png}").jpg"
+    small="$SHOTS-small/$(basename "${picture%.png}").jpg"
     sips -Z 900 -s format jpeg -s formatOptions 55 "$picture" --out "$small" >/dev/null 2>&1 || continue
     echo "-----BEGIN SCREENSHOT $(basename "$small")-----"
     base64 -i "$small" | fold -w 160
     echo "-----END SCREENSHOT-----"
   done
-  for description in build/screenshots/*.txt; do
+  for description in "$SHOTS"/*.txt; do
     [ -f "$description" ] || continue
     echo "-----BEGIN SCREEN DESCRIPTION $(basename "$description")-----"
     head -c 60000 "$description"
@@ -215,7 +281,7 @@ fi
 print_trace
 if [ "$status" -ne 0 ]; then
   say_why
-  fail "a step of the walkthrough did not pass (${count:-0} screenshots were still saved to build/screenshots)"
+  fail "a step of the walkthrough did not pass (${count:-0} screenshots were still saved to $SHOTS)"
 fi
 # A walk that passed without leaving a single picture did not really run.
 [ "${count:-0}" -gt 0 ] || fail "the walkthrough passed but saved no screenshots"
@@ -225,14 +291,14 @@ echo "== the session folders the app wrote" | tee -a "$LOG"
 xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || true
 container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>>"$LOG")" \
   || fail "the app's files could not be found in the simulator"
-rm -rf build/walkthrough-sessions
-mkdir -p build/walkthrough-sessions
-if [ -n "${SCRIVNER_WALKS:-}" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
+rm -rf "$SESSIONS"
+mkdir -p "$SESSIONS"
+if [ -n "$WALKS" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
   echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
-  echo "WALKTHROUGH OK (${count:-0} screenshots; only: $SCRIVNER_WALKS)"
+  echo "WALKTHROUGH OK (${count:-0} screenshots; only: $WALKS)"
   exit 0
 fi
-cp -R "$container/Documents/Sessions/." build/walkthrough-sessions/ 2>>"$LOG" \
+cp -R "$container/Documents/Sessions/." "$SESSIONS/" 2>>"$LOG" \
   || fail "the app's Sessions folder could not be copied out of the simulator"
 
 if ! build_output="$(swift build --package-path Core --product scrivner-check 2>&1)"; then
@@ -240,38 +306,65 @@ if ! build_output="$(swift build --package-path Core --product scrivner-check 2>
   fail "the checker does not build"
 fi
 check="$(swift build --package-path Core --show-bin-path)/scrivner-check"
-"$check" build/walkthrough-sessions 2>&1 | scrub | tee -a "$LOG"
+"$check" "$SESSIONS" 2>&1 | scrub | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "the checker does not accept a session folder the app wrote"
 
 # What is inside the media files. The stand-in recorder does not write what a real recording will
-# carry, so lines about audio/ are for information until stage 1c. Photos and clips are held to
-# the full rule already: any problem or warning about one of them fails the run, and so does not
-# being able to look.
-echo "== what is inside the media files (audio: for information; photos and clips: must be clean)" | tee -a "$LOG"
+# carry, so lines about audio/ are for information until stage 1c. Photos, clips and handwriting
+# pictures are held to the full rule already: any problem or warning about one of them fails the
+# run, and so does not being able to look.
+echo "== what is inside the media files (audio: for information; photos, clips and handwriting: must be clean)" | tee -a "$LOG"
 exiftool="$(tools/get-exiftool.sh 2>>"$LOG" | tail -1)" || true
 if [ -z "${exiftool:-}" ] || [ ! -x "$exiftool" ]; then
   fail "ExifTool could not be fetched, so the photos and clips the app wrote could not be looked inside"
 fi
-media_report="$("$check" --media --exiftool "$exiftool" build/walkthrough-sessions 2>&1 | scrub)"
+media_report="$("$check" --media --exiftool "$exiftool" "$SESSIONS" 2>&1 | scrub)"
 echo "$media_report" | tee -a "$LOG"
 if echo "$media_report" | grep -qE "PROBLEM +media tags|Media tags were not checked"; then
   fail "the media files the app wrote could not be looked inside"
 fi
-if echo "$media_report" | grep -qE "^ +(PROBLEM|warning) +(video|photos)/"; then
-  fail "the checker found a fault inside a photo or clip the app wrote"
+if echo "$media_report" | grep -qE "^ +(PROBLEM|warning) +(video|photos|ink)/"; then
+  fail "the checker found a fault inside a photo, clip or handwriting picture the app wrote"
 fi
-photos_checked="$(find build/walkthrough-sessions -type f -path '*/photos/*' | wc -l | tr -d ' ')"
-clips_checked="$(find build/walkthrough-sessions -type f -path '*/video/*.mov' | wc -l | tr -d ' ')"
-# The clip walk must leave clips behind, or the check above looked at nothing.
-case " ${SCRIVNER_WALKS:-test5AClip} " in
-  *" test5AClip "*) [ "$clips_checked" -gt 0 ] || fail "the clip walk ran but left no clip for the checker" ;;
-esac
+photos_checked="$(find "$SESSIONS" -type f -path '*/photos/*' | wc -l | tr -d ' ')"
+clips_checked="$(find "$SESSIONS" -type f -path '*/video/*.mov' | wc -l | tr -d ' ')"
+ink_checked="$(find "$SESSIONS" -type f -path '*/ink/*.png' | wc -l | tr -d ' ')"
+# A walk that makes clips, or handwriting, must leave some behind, or the check above looked at nothing.
+if [ "$SUITE" = "phone" ]; then
+  case " ${WALKS:-test5AClip} " in
+    *" test5AClip "*) [ "$clips_checked" -gt 0 ] || fail "the clip walk ran but left no clip for the checker" ;;
+  esac
+else
+  case " ${WALKS:-testPad0AStrokeDoesNotMoveThePage} " in
+    *" testPad0AStrokeDoesNotMoveThePage "*|*" testPad1WritingByHand "*)
+      [ "$ink_checked" -gt 0 ] || fail "a handwriting walk ran but left no handwriting picture for the checker" ;;
+  esac
+fi
+# A handwriting picture is dark ink on solid white: one that can be seen through would show as
+# black on black in some viewers.
+while IFS= read -r picture; do
+  [ -n "$picture" ] || continue
+  if sips -g hasAlpha "$picture" 2>/dev/null | grep -q "hasAlpha: yes"; then
+    fail "a handwriting picture the app wrote can be seen through (${picture#"$SESSIONS"/})"
+  fi
+done <<< "$(find "$SESSIONS" -type f -path '*/ink/*.png' | sort)"
 
 # With SCRIVNER_PRINT_SCREENSHOTS=1, what the app wrote is printed too: the record of each session
 # and its notes, as the workbench and a person would read them.
 if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
-  find build/walkthrough-sessions -type f | sort | sed 's/^/  /'
-  for record in build/walkthrough-sessions/*/session.json build/walkthrough-sessions/*/notes.md; do
+  find "$SESSIONS" -type f | sort | sed 's/^/  /'
+  # The handwriting pictures themselves, as they would be shared and imported.
+  mkdir -p "$SHOTS-small"
+  while IFS= read -r picture; do
+    [ -n "$picture" ] || continue
+    sips -g pixelWidth -g pixelHeight -g hasAlpha "$picture" 2>/dev/null | sed 's/^/  /' | scrub
+    name="$(basename "$(dirname "$(dirname "$picture")")" | tr ' /' '__')__ink__$(basename "${picture%.png}").jpg"
+    sips -Z 1600 -s format jpeg -s formatOptions 70 "$picture" --out "$SHOTS-small/$name" >/dev/null 2>&1 || continue
+    echo "-----BEGIN SCREENSHOT $name-----"
+    base64 -i "$SHOTS-small/$name" | fold -w 160
+    echo "-----END SCREENSHOT-----"
+  done <<< "$(find "$SESSIONS" -type f -path '*/ink/*.png' | sort)"
+  for record in "$SESSIONS"/*/session.json "$SESSIONS"/*/notes.md; do
     [ -f "$record" ] || continue
     echo "-----BEGIN SCREEN DESCRIPTION $(basename "$(dirname "$record")" | tr ' /' '__')__$(basename "$record").txt-----"
     head -c 40000 "$record"
@@ -280,4 +373,4 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   done
 fi
 
-echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos and $clips_checked clips looked inside${SCRIVNER_WALKS:+; only: $SCRIVNER_WALKS})"
+echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos, $clips_checked clips and $ink_checked handwriting pictures looked inside${WALKS:+; only: $WALKS})"

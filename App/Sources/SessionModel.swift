@@ -39,6 +39,11 @@ final class SessionModel: ObservableObject, Identifiable {
     @Published private(set) var screenIsKeptAwake = false
     /// Whether the clip being recorded has anything on disk yet. Shown to the automatic walkthrough only.
     @Published private(set) var clipIsOnDisk = false
+    /// The clock time the handwriting block being written began, or empty until it has a stroke.
+    @Published private(set) var inkTime = ""
+
+    /// The handwriting being written or changed, and the tool in hand.
+    private(set) lazy var ink: InkModel = InkModel(controller: controller, sessionChanged: { [weak self] in self?.publish() })
 
     private let controller: SessionController
     private var timer: Timer?
@@ -124,7 +129,19 @@ final class SessionModel: ObservableObject, Identifiable {
     // MARK: - What the owner does
 
     func pause() {
+        ink.flush()
         controller.pause()
+        publish()
+    }
+
+    /// Chooses the keyboard or a tool that writes on the page. A note being typed is finished
+    /// first, so that it is on the page before the writing area takes the note field's place.
+    func choose(_ tool: WritingTool) {
+        if tool.draws {
+            controller.finishNote()
+            draft = ""
+        }
+        ink.choose(tool)
         publish()
     }
 
@@ -139,6 +156,8 @@ final class SessionModel: ObservableObject, Identifiable {
     func stop() async {
         Trace.note("stop: asked (clip in hand: \(clipRequest != nil))")
         draft = ""
+        // What was written by hand is in its files before the session is told to stop.
+        ink.close()
         controller.stop()
         Trace.note("stop: the recorder has stopped (finished: \(controller.isFinished))")
         publish()
@@ -198,6 +217,8 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     private func startClip() {
+        // A clip closes the handwriting block that is open; what follows begins a new one.
+        ink.close()
         guard let request = controller.prepareClip() else { return }
         let asked = ProcessInfo.processInfo.systemUptime
         let camera = StandInVideo(breaksItself: clipBreaksItself)
@@ -316,10 +337,13 @@ final class SessionModel: ObservableObject, Identifiable {
 
     /// The app is leaving the front: save what is pending now.
     func saveNow() {
+        ink.flush()
         controller.saveIfNeeded()
     }
 
     func takePhoto() {
+        // A photo closes the handwriting block that is open; what follows begins a new one.
+        ink.close()
         let request = controller.preparePhoto(fileExtension: StandInCamera.fileExtension)
         do {
             try StandInCamera.capture(request, style: style)
@@ -352,6 +376,7 @@ final class SessionModel: ObservableObject, Identifiable {
 
     /// The screen is going away: save what is pending and stop the clock.
     func leave() {
+        ink.close()
         controller.finishNote()
         controller.saveIfNeeded()
         timer?.invalidate()
@@ -367,6 +392,8 @@ final class SessionModel: ObservableObject, Identifiable {
     // MARK: - Inside
 
     private func tick() {
+        // First, and whatever the recorder is doing: handwriting waits at most two seconds to be written.
+        ink.tick()
         controller.saveIfNeeded()
         // While interrupted, keep trying: the system does not always say when the microphone is free again.
         if case .interrupted = controller.recorderState {
@@ -393,7 +420,10 @@ final class SessionModel: ObservableObject, Identifiable {
         let whole = controller.page(style: style)
         let open = controller.openNoteId
         draftTime = whole.rows.first { $0.id == open }?.time ?? ""
-        rows = whole.rows.filter { $0.id != open }
+        // The handwriting block being written is shown in the writing area, so its row is left off too.
+        let openInk = controller.openInkId
+        inkTime = whole.rows.first { $0.id == openInk }?.time ?? ""
+        rows = whole.rows.filter { $0.id != open && $0.id != openInk }
         page = whole
         isRecording = controller.isRecording
         recorder = controller.recorderState

@@ -1,5 +1,6 @@
 import Foundation
 import ScrivnerCore
+import UIKit
 
 /// The device's clocks, for the session controller.
 final class SystemClock: SessionClock {
@@ -13,9 +14,10 @@ final class SystemClock: SessionClock {
 
 /// What the device is, as it is written into a session.
 enum ThisDevice {
-    static var info: DeviceInfo {
+    @MainActor static var info: DeviceInfo {
         let version = ProcessInfo.processInfo.operatingSystemVersion
-        let os = "iOS \(version.majorVersion).\(version.minorVersion)" + (version.patchVersion == 0 ? "" : ".\(version.patchVersion)")
+        let name = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
+        let os = "\(name) \(version.majorVersion).\(version.minorVersion)" + (version.patchVersion == 0 ? "" : ".\(version.patchVersion)")
         return DeviceInfo(model: model, os: os, app: appVersion)
     }
 

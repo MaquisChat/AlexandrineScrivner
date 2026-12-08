@@ -194,6 +194,8 @@ struct SessionView: View {
     }
 
     private func hide() {
+        // Handwriting that is waiting to be written is written before the page is covered.
+        session.saveNow()
         wasWritingWhenCovered = focus.isWriting
         dismissKeyboard()
         covered = true

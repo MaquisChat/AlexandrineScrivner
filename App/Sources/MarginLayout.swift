@@ -1,5 +1,6 @@
 import ScrivnerCore
 import SwiftUI
+import UIKit
 
 /// Layout A, "Times in the margin": a full recorder bar at the top, the clock time of every row
 /// down the left margin, and a bottom bar with labelled buttons.
@@ -7,6 +8,15 @@ struct MarginLayout: View {
     @ObservedObject var session: SessionModel
     @ObservedObject var focus: WritingFocus
     let actions: SessionActions
+    /// The handwriting being written, and the tool in hand (always the keyboard on an iPhone).
+    @ObservedObject private var ink: InkModel
+
+    init(session: SessionModel, focus: WritingFocus, actions: SessionActions) {
+        _session = ObservedObject(wrappedValue: session)
+        _focus = ObservedObject(wrappedValue: focus)
+        self.actions = actions
+        _ink = ObservedObject(wrappedValue: session.ink)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -115,10 +125,16 @@ struct MarginLayout: View {
                         }
                     }
                     // Outside the part of the page that is built only as it comes into view: a
-                    // box that was thrown away and made again would drop the keyboard.
-                    noteField
-                        .reportsNoteLine(session.isClipRecording)
-                        .id("note-field")
+                    // box that was thrown away and made again would drop the keyboard. With a
+                    // tool that writes in hand, the writing area stands in the note field's place.
+                    if ink.tool.draws {
+                        writingRow
+                            .id("note-field")
+                    } else {
+                        noteField
+                            .reportsNoteLine(session.isClipRecording)
+                            .id("note-field")
+                    }
                 }
                 .padding(.top, 18)
                 .padding(.bottom, 24)
@@ -129,10 +145,31 @@ struct MarginLayout: View {
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo("note-field", anchor: .bottom) }
             }
+            .onChange(of: ink.tool.draws) {
+                // The writing area is much taller than the note field: bring all of it into view,
+                // now and again once the keyboard has gone.
+                proxy.scrollTo("note-field", anchor: .bottom)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    proxy.scrollTo("note-field", anchor: .bottom)
+                }
+            }
             .onAppear {
                 // A session opened to be read starts where it left off, not at its first line.
                 proxy.scrollTo("note-field", anchor: .bottom)
             }
+        }
+    }
+
+    /// The area handwriting is made in, with the time its block began in the margin.
+    private var writingRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(session.inkTime)
+                .font(Theme.ui(12))
+                .monospacedDigit()
+                .foregroundStyle(Theme.secondary)
+                .frame(width: MarginRow.marginWidth(for: session.style), alignment: .trailing)
+                .accessibilityHidden(true)
+            WritingArea(ink: ink)
         }
     }
 
@@ -155,6 +192,15 @@ struct MarginLayout: View {
         HStack(spacing: 10) {
             BarButton(title: "Photo", systemImage: "camera", identifier: "photo") { session.takePhoto() }
             VideoBarButton(session: session, action: actions.video)
+            if UIDevice.current.userInterfaceIdiom == .pad {
+                // Writing by hand is for the iPad: type, or write on the page.
+                BarButton(title: "Type", systemImage: "keyboard", identifier: "tool-keyboard", isChosen: !ink.tool.draws) {
+                    choose(.keyboard)
+                }
+                BarButton(title: "Write", systemImage: "pencil.tip", identifier: "tool-pen", isChosen: ink.tool.draws) {
+                    choose(.pen)
+                }
+            }
             Spacer(minLength: 0)
             Button(action: actions.hide) {
                 Label("Hide", systemImage: "eye.slash")
@@ -170,6 +216,18 @@ struct MarginLayout: View {
         .padding(.vertical, 10)
         .background(Theme.paper)
         .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
+    }
+
+    /// Takes up the keyboard or the pen. The keyboard goes down for the pen and comes up for typing.
+    private func choose(_ tool: WritingTool) {
+        guard tool != ink.tool else { return }
+        if tool.draws {
+            dismissKeyboard()
+        }
+        session.choose(tool)
+        if !tool.draws {
+            focus.ask()
+        }
     }
 }
 
@@ -227,6 +285,8 @@ private struct BarButton: View {
     let title: String
     let systemImage: String
     let identifier: String
+    /// True for the one of a pair that is in use: it is drawn filled.
+    var isChosen = false
     let action: () -> Void
 
     var body: some View {
@@ -238,10 +298,13 @@ private struct BarButton: View {
                     .font(Theme.ui(12, .medium))
             }
             .frame(minWidth: 64, minHeight: 52)
-            .foregroundStyle(Theme.ink)
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.outline))
+            .foregroundStyle(isChosen ? Theme.onInk : Theme.ink)
+            .background(isChosen ? Theme.ink : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(isChosen ? Theme.ink : Theme.outline))
         }
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(title == "Photo" ? "Take photo" : title)
+        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

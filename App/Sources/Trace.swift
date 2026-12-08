@@ -19,6 +19,12 @@ enum Trace {
         Recorder.shared.watchTheMainThread()
         #endif
     }
+
+    /// A time, written the way each line's own time is: hours, minutes, seconds, milliseconds (UTC).
+    static func clock(ms: Int64) -> String {
+        let whole = Int(ms / 1000)
+        return String(format: "%02d:%02d:%02d.%03d", (whole / 3600) % 24, (whole / 60) % 60, whole % 60, Int(ms % 1000))
+    }
 }
 
 #if targetEnvironment(simulator)

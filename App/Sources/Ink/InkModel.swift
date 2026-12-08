@@ -1,0 +1,232 @@
+import Foundation
+import PencilKit
+import ScrivnerCore
+import SwiftUI
+
+/// The tool in hand on an iPad: the keyboard, or one of three that write on the page.
+enum WritingTool: String, CaseIterable {
+    case keyboard, pen, highlighter, eraser
+
+    /// True for the tools that write on the canvas.
+    var draws: Bool { self != .keyboard }
+}
+
+/// The handwriting block being written or changed, between the canvas and the session.
+///
+/// The canvas tells it whenever the drawing changes. It writes the block's two files (the picture
+/// and the drawing data) and then tells the session which strokes they hold: at once when
+/// something was erased, and otherwise at most every two seconds. The session is never told
+/// about a stroke that is not already in the files.
+@MainActor
+final class InkModel: ObservableObject {
+    struct CouldNotWrite: Error {}
+
+    /// The tool in hand. Remembered on this device; typing the first time (and always on an iPhone).
+    @Published private(set) var tool: WritingTool
+    /// Changes whenever this model, and not the canvas, has set the drawing: the canvas then takes it.
+    @Published private(set) var loaded = 0
+    /// How high the writing area is, in points.
+    @Published private(set) var height: Double = InkArea.firstHeight
+    /// How many strokes the canvas holds.
+    @Published private(set) var strokeCount = 0
+    /// How many of the strokes last written could be read back from the drawing data and paired
+    /// with the session's list. Worked out in the simulator only, for the automatic walkthrough.
+    @Published private(set) var matchedOnDisk: Int?
+
+    /// What the canvas shows.
+    private(set) var drawing = PKDrawing()
+
+    private let controller: SessionController
+    private let clock = SystemClock()
+    /// Called after the session has been told something, so that the page is drawn again.
+    private let sessionChanged: () -> Void
+    private var needsWriting = false
+    private var lastWrite: TimeInterval = -.infinity
+    /// The times of the strokes a block already had when it was opened to be changed. A stroke
+    /// with one of these times was not made now, and gets no place on the audio from now.
+    private var hadWhenOpened = Set<Int64>()
+
+    init(controller: SessionController, sessionChanged: @escaping () -> Void) {
+        self.controller = controller
+        self.sessionChanged = sessionChanged
+        let remembered = UserDefaults.standard.string(forKey: "tool").flatMap(WritingTool.init(rawValue:))
+        tool = UIDevice.current.userInterfaceIdiom == .pad ? (remembered ?? .keyboard) : .keyboard
+    }
+
+    /// What the writing area says to the walkthrough and to VoiceOver.
+    var says: String {
+        let strokes = strokeCount == 1 ? "1 stroke" : "\(strokeCount) strokes"
+        guard let matchedOnDisk else { return strokes }
+        return "\(strokes), \(matchedOnDisk) matched"
+    }
+
+    /// True while a block is open, whether or not it has a stroke yet.
+    var isWriting: Bool { tool.draws }
+
+    // MARK: - What the owner does
+
+    /// Chooses a tool. Going back to the keyboard closes the block being written.
+    func choose(_ new: WritingTool) {
+        guard new != tool else { return }
+        if !new.draws {
+            close()
+        }
+        tool = new
+        UserDefaults.standard.set(new.rawValue, forKey: "tool")
+    }
+
+    /// The canvas says the drawing has changed.
+    func changed(_ new: PKDrawing) {
+        let before = InkPicture.found(in: drawing)
+        let after = InkPicture.found(in: new)
+        // The canvas also says so when it is handed a drawing. Nothing has changed then.
+        guard after != before else { return }
+        drawing = new
+        strokeCount = after.count
+        height = InkArea.height(now: height, inkBottom: InkArea.inkBottom(strokes: after.map(\.bounds)))
+        needsWriting = true
+        #if targetEnvironment(simulator)
+        let had = Set(before.map(\.at.millisecondsSince1970))
+        for stroke in after where !had.contains(stroke.at.millisecondsSince1970) {
+            let lasted = (stroke.ended?.millisecondsSince1970 ?? stroke.at.millisecondsSince1970) - stroke.at.millisecondsSince1970
+            Trace.note("ink: a stroke whose own time is \(Trace.clock(ms: stroke.at.millisecondsSince1970)), lasting \(lasted) ms, box \(stroke.bounds)")
+        }
+        #endif
+        // Something was erased: what is on disk must not go on showing it.
+        let still = Set(after.map(\.at.millisecondsSince1970))
+        if before.contains(where: { !still.contains($0.at.millisecondsSince1970) }) {
+            write()
+        }
+    }
+
+    /// Once a second, from the session's own timer.
+    func tick() {
+        if needsWriting, ProcessInfo.processInfo.systemUptime - lastWrite >= 2 {
+            write()
+        }
+    }
+
+    /// Writes what is waiting, now: before the app leaves the front, the page is hidden, or recording pauses.
+    func flush() {
+        if needsWriting {
+            write()
+        }
+    }
+
+    /// Closes the block: by Done, by going back to the keyboard, by a photo, a clip or Stop.
+    func close() {
+        flush()
+        controller.closeInk()
+        drawing = PKDrawing()
+        loaded += 1
+        strokeCount = 0
+        height = InkArea.firstHeight
+        matchedOnDisk = nil
+        hadWhenOpened = []
+        needsWriting = false
+        sessionChanged()
+    }
+
+    /// Opens a block that is on the page, to be changed. False if it could not be opened.
+    @discardableResult
+    func open(id: String) -> Bool {
+        close()
+        guard let files = controller.reopenInk(id: id),
+              let saved = InkPicture.drawing(at: controller.folder.url(forRelativePath: files.data)) else {
+            controller.closeInk()
+            sessionChanged()
+            return false
+        }
+        let strokes = InkPicture.found(in: saved)
+        drawing = saved
+        loaded += 1
+        strokeCount = strokes.count
+        hadWhenOpened = Set(strokes.map(\.at.millisecondsSince1970))
+        height = InkArea.height(now: InkArea.firstHeight, inkBottom: InkArea.inkBottom(strokes: strokes.map(\.bounds)))
+        sessionChanged()
+        return true
+    }
+
+    // MARK: - Inside
+
+    /// The block that is open, as the session lists it. Nil until it has a stroke.
+    private var listed: (at: Instant, utcOffset: UTCOffset, strokes: [InkStroke])? {
+        guard let id = controller.openInkId else { return nil }
+        for item in controller.manifest.items {
+            if case .ink(let placement, _, _, _, _, _, let strokes) = item, placement.id == id {
+                return (placement.at, placement.utcOffset, strokes)
+            }
+        }
+        return nil
+    }
+
+    /// Writes the block's two files, then tells the session what they hold.
+    private func write() {
+        let strokes = InkPicture.found(in: drawing)
+        if controller.openInkFiles == nil {
+            // Nothing is made, and no name is used up, until there is a stroke.
+            guard !strokes.isEmpty else {
+                needsWriting = false
+                return
+            }
+            controller.prepareInk()
+        }
+        guard let files = controller.openInkFiles else { return }
+        let now = clock.now()
+        let block = listed
+        let began = block?.at ?? strokes.map(\.at).min() ?? now.wall
+        guard let picture = InkPicture.png(of: drawing, at: began, offset: block?.utcOffset ?? now.utcOffset) else {
+            couldNotWrite("the picture could not be drawn")
+            return
+        }
+        do {
+            // Both are made ready before either is put in place: the drawing data first, then the picture.
+            try Self.replace([(drawing.dataRepresentation(), controller.folder.url(forRelativePath: files.data)),
+                              (picture, controller.folder.url(forRelativePath: files.picture))])
+        } catch {
+            couldNotWrite("the files could not be put in place")
+            return
+        }
+        let had = hadWhenOpened
+        let marks = InkMatch.marks(drawing: strokes, listed: block?.strokes ?? []) { stroke in
+            had.contains(stroke.at.millisecondsSince1970) ? nil : Moment.earlier(at: stroke.at, readingNow: now)
+        }
+        controller.inkWritten(marks, endedAt: strokes.compactMap(\.ended).max())
+        needsWriting = false
+        lastWrite = ProcessInfo.processInfo.systemUptime
+        #if targetEnvironment(simulator)
+        // For the walkthrough: can what was just written be read back and paired with the list?
+        let reread = InkPicture.found(at: controller.folder.url(forRelativePath: files.data)) ?? []
+        let paired = InkMatch.marks(drawing: reread, listed: listed?.strokes ?? [])
+        matchedOnDisk = paired.filter { if case .kept = $0 { return true } else { return false } }.count
+        Trace.note("ink: wrote \(files.picture) with \(strokes.count) strokes (\(picture.count) bytes); read back \(reread.count), paired \(matchedOnDisk ?? -1)")
+        #endif
+        sessionChanged()
+    }
+
+    private func couldNotWrite(_ why: String) {
+        Trace.note("ink: not written, " + why)
+        controller.inkCouldNotBeWritten()
+        lastWrite = ProcessInfo.processInfo.systemUptime
+        sessionChanged()
+    }
+
+    /// Puts each file in place in one step, so that there is never a moment when a file is half
+    /// written or missing. Everything is written to the app's temporary folder first.
+    private static func replace(_ contents: [(Data, URL)]) throws {
+        var staged: [(from: URL, to: URL)] = []
+        defer {
+            for pair in staged {
+                try? FileManager.default.removeItem(at: pair.from)
+            }
+        }
+        for (data, target) in contents {
+            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("ink-" + UUID().uuidString)
+            try data.write(to: staging)
+            staged.append((staging, target))
+        }
+        for pair in staged {
+            guard rename(pair.from.path, pair.to.path) == 0 else { throw CouldNotWrite() }
+        }
+    }
+}

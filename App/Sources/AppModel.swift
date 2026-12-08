@@ -46,6 +46,7 @@ final class AppModel: ObservableObject {
             try? fileManager.removeItem(at: exportsFile)
             UserDefaults.standard.removeObject(forKey: "layout")
             UserDefaults.standard.removeObject(forKey: "locationOnForNewSessions")
+            UserDefaults.standard.removeObject(forKey: "tool")
         }
         standInLocationIsOn = arguments.contains("-uiTestingLocation")
         standInCameraBreaks = arguments.contains("-uiTestingClipBreaks")
