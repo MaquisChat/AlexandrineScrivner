@@ -422,7 +422,7 @@ public enum ReadinessWarning: Equatable, Sendable {
     case lowStorage(freeBytes: Int64), lowBattery(percent: Int)
     /// Before a session starts: under 2 GB free; under 20 % battery and not charging.
     public static func check(freeBytes: Int64?, batteryLevel: Double?, isCharging: Bool) -> [ReadinessWarning]
-    public var text: String { get }     // "Only 1.2 GB of storage is free. A long session with video may not fit.", "The battery is at 15 % and the phone is not charging."
+    public var text: String { get }     // "Only 1.2 GB of storage is free. A long session with video may not fit.", "The battery is at 15 % and this device is not charging."
 }
 ```
 

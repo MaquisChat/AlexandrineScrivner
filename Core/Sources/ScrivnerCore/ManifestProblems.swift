@@ -160,7 +160,7 @@ extension Manifest {
     }
 
     /// Relative, forward slashes only, no empty, "." or ".." part, and no part starting with a dot.
-    static func isTidyRelativePath(_ path: String) -> Bool {
+    public static func isTidyRelativePath(_ path: String) -> Bool {
         guard !path.isEmpty, !path.contains("\\") else { return false }
         for part in path.split(separator: "/", omittingEmptySubsequences: false) {
             if part.isEmpty || part.hasPrefix(".") { return false }

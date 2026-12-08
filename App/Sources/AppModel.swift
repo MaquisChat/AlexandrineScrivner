@@ -62,6 +62,13 @@ final class AppModel: ObservableObject {
         // A zip left from a share that was never finished (the app was closed with the sheet up).
         ShareSession.clearWaitingRoom()
         refreshInstallWarning()
+        #if targetEnvironment(simulator)
+        // For the walk that shows handwriting on an iPhone, which offers no way to make any:
+        // a finished session that already holds a block.
+        if arguments.contains("-uiTestingSeedInk") {
+            InkSeed.makeSession(in: sessionsRoot)
+        }
+        #endif
         repairSessionsThatWereCutOff()
         refresh()
     }
@@ -82,10 +89,7 @@ final class AppModel: ObservableObject {
             guard let manifest = try? SessionStore.load(folder),
                   SessionTimeline(resuming: manifest, ids: RandomIdSource()).needsRecovery else { continue }
             // Location is left exactly as the session had it; the setting applies when it is next opened.
-            guard let repaired = try? SessionController.open(
-                folder, locationOn: true, clock: SystemClock(), audio: StandInAudio(),
-                location: StandInLocation(isOn: false), ids: RandomIdSource(),
-                audioLength: { StandInAudio.length(of: $0) }, clipLength: { StandInVideo.length(of: $0) }) else { continue }
+            guard let repaired = try? InkRepair.open(folder, locationOn: true, location: StandInLocation(isOn: false)) else { continue }
             Trace.note("put right at launch: a session that was cut off (\(repaired.notices.count) notices)")
             var note = "“\(repaired.manifest.displayTitle)” was still recording when the app was last closed. Everything saved up to then has been kept."
             for notice in repaired.notices {
@@ -97,6 +101,9 @@ final class AppModel: ObservableObject {
                 }
                 if case .clipCutShort = notice {
                     note += " A video clip was cut off and may not play."
+                }
+                if case .inkRepaired = notice {
+                    note += " " + notice.text
                 }
             }
             launchNotes.append(note)
@@ -130,7 +137,7 @@ final class AppModel: ObservableObject {
         do {
             sharing = SharedZip(url: try ShareSession.zip(of: summary.folder.url), sessionId: summary.id)
         } catch {
-            problem = "The session could not be made ready to share. Check that the phone has free storage, then try again."
+            problem = "The session could not be made ready to share. Check that this device has free storage, then try again."
         }
     }
 
@@ -183,7 +190,7 @@ final class AppModel: ObservableObject {
                                                  standInLocation: standInLocationIsOn, style: clockStyle,
                                                  clipBreaksItself: standInCameraBreaks)
         } catch {
-            problem = "The session could not be started. Check that the phone has free storage, then try again."
+            problem = "The session could not be started. Check that this device has free storage, then try again."
         }
         refresh()
     }

@@ -98,7 +98,7 @@ public enum ReadinessWarning: Equatable, Sendable {
             }
             return "Only \(amount) of storage is free. A long session with video may not fit."
         case .lowBattery(let percent):
-            return "The battery is at \(percent) % and the phone is not charging."
+            return "The battery is at \(percent) % and this device is not charging."
         }
     }
 }
