@@ -11,7 +11,8 @@
 # The log is saved to build/logs/walkthrough-<time>.log, scrubbed like the other logs.
 # The session folders the app wrote in the simulator are copied to build/walkthrough-sessions/ and
 # checked with scrivner-check: what the app writes must be a session folder the checker accepts.
-# Last line: "WALKTHROUGH OK (<n> screenshots)" or "WALKTHROUGH FAILED: <why>, log: <path>".
+# Last line: "WALKTHROUGH OK (<n> screenshots; <p> photos and <c> clips looked inside)" or
+# "WALKTHROUGH FAILED: <why>, log: <path>".
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -166,13 +167,29 @@ check="$(swift build --package-path Core --show-bin-path)/scrivner-check"
 "$check" build/walkthrough-sessions 2>&1 | scrub | tee -a "$LOG"
 [ "${PIPESTATUS[0]}" -eq 0 ] || fail "the checker does not accept a session folder the app wrote"
 
-# For information only in this stage: the stand-in recorder does not write the tags a real
-# recording will carry, so problems are expected for audio. Stage 1c has to make this pass.
-echo "== what is inside the media files (for information; stand-in hardware)" | tee -a "$LOG"
+# What is inside the media files. The stand-in recorder does not write what a real recording will
+# carry, so lines about audio/ are for information until stage 1c. Photos and clips are held to
+# the full rule already: any problem or warning about one of them fails the run, and so does not
+# being able to look.
+echo "== what is inside the media files (audio: for information; photos and clips: must be clean)" | tee -a "$LOG"
 exiftool="$(tools/get-exiftool.sh 2>>"$LOG" | tail -1)" || true
-if [ -n "${exiftool:-}" ] && [ -x "$exiftool" ]; then
-  "$check" --media --exiftool "$exiftool" build/walkthrough-sessions 2>&1 | scrub | tee -a "$LOG" || true
+if [ -z "${exiftool:-}" ] || [ ! -x "$exiftool" ]; then
+  fail "ExifTool could not be fetched, so the photos and clips the app wrote could not be looked inside"
 fi
+media_report="$("$check" --media --exiftool "$exiftool" build/walkthrough-sessions 2>&1 | scrub)"
+echo "$media_report" | tee -a "$LOG"
+if echo "$media_report" | grep -qE "PROBLEM +media tags|Media tags were not checked"; then
+  fail "the media files the app wrote could not be looked inside"
+fi
+if echo "$media_report" | grep -qE "^ +(PROBLEM|warning) +(video|photos)/"; then
+  fail "the checker found a fault inside a photo or clip the app wrote"
+fi
+photos_checked="$(find build/walkthrough-sessions -type f -path '*/photos/*' | wc -l | tr -d ' ')"
+clips_checked="$(find build/walkthrough-sessions -type f -path '*/video/*.mov' | wc -l | tr -d ' ')"
+# The clip walk must leave clips behind, or the check above looked at nothing.
+case " ${SCRIVNER_WALKS:-test5AClip} " in
+  *" test5AClip "*) [ "$clips_checked" -gt 0 ] || fail "the clip walk ran but left no clip for the checker" ;;
+esac
 
 # With SCRIVNER_PRINT_SCREENSHOTS=1, what the app wrote is printed too: the record of each session
 # and its notes, as the workbench and a person would read them.
@@ -187,4 +204,4 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   done
 fi
 
-echo "WALKTHROUGH OK (${count:-0} screenshots${SCRIVNER_WALKS:+; only: $SCRIVNER_WALKS})"
+echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos and $clips_checked clips looked inside${SCRIVNER_WALKS:+; only: $SCRIVNER_WALKS})"

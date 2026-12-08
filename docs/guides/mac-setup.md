@@ -110,11 +110,12 @@ tools/mac-install.sh iphone app
 
 - A session's recording is silence of the right length. No sound is recorded at all.
 - A photo is a drawn picture that says "Stand-in photo".
+- A video clip is a drawn clip that says "Stand-in video", and the small camera view that floats over the page says "Stand-in camera".
 - Nothing is located. The location switch works and is written on the page, but no place is ever stored.
 - The counter only runs while the app is in front. If the phone locks or you switch to another app, the counter falls behind the clock. The real recorder will keep going.
 
 The app says so itself, in a red line at the top of every screen, until the real microphone and camera are in. Those come once the test app's runs (step 6 onwards) have shown which way of recording holds up on your phone.
 
-Everything else is real: the session list, the page in both layouts, typing and editing notes, the title and participant codes, the hide button, settings, sharing and deleting. It writes real session folders, which you can see in the Files app under the app's name. Sessions are left out of iCloud and computer backups, so the only copies are the one on the phone and the ones you share.
+Everything else is real: the session list, the page in both layouts, typing and editing notes, starting and stopping video clips, the title and participant codes, the hide button, settings, sharing and deleting. It writes real session folders, which you can see in the Files app under the app's name. Sessions are left out of iCloud and computer backups, so the only copies are the one on the phone and the ones you share.
 
 It is worth installing to see whether the page, the two layouts and the hide button feel right in the hand. It is for the iPhone only so far; the iPad version is a later stage.
