@@ -63,7 +63,17 @@ RESULT="build/walkthrough-$SUITE.xcresult"
 SHOTS="build/screenshots-$SUITE"
 SESSIONS="build/walkthrough-sessions-$SUITE"
 
+# A Mac hosted by GitHub sometimes takes what this script prints at only ten lines a second, and
+# ends the step five seconds after the script ends: whatever it has not taken by then (up to
+# 64 KB, some 2,000 short lines) is lost, the last line with it. So the script waits there
+# before its last line, once the walks have run and there is that much to lose.
+walks_ran=0
+let_the_log_catch_up() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || [ "$walks_ran" != "1" ] || sleep 240
+}
+
 fail() {
+  let_the_log_catch_up
   echo "WALKTHROUGH FAILED: $1, log: $LOG"
   exit 1
 }
@@ -315,6 +325,7 @@ while [ "$status" -ne 0 ] && [ "$attempt" -lt 3 ] && simulator_was_not_ready "$s
   run_walks test-without-building
   status=$?
 done
+walks_ran=1
 kill "$watcher" "$photographer" 2>/dev/null
 wait "$watcher" "$photographer" 2>/dev/null
 rm -f /tmp/scrivner-shots-current
@@ -424,6 +435,7 @@ rm -rf "$SESSIONS"
 mkdir -p "$SESSIONS"
 if [ -n "$WALKS" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
   echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
+  let_the_log_catch_up
   echo "WALKTHROUGH OK (${count:-0} screenshots; only: $WALKS)"
   exit 0
 fi
@@ -483,4 +495,5 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   print_what_was_written
 fi
 
+let_the_log_catch_up
 echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos, $clips_checked clips and $ink_checked handwriting pictures looked inside${WALKS:+; only: $WALKS})"

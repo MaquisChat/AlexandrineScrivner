@@ -300,6 +300,8 @@ final class WalkthroughTests: Walk {
         app.typeText("Before the clip")
         XCTAssertTrue(eventually { self.typedSoFar == "Before the clip" })
 
+        XCTAssertTrue(noteFieldTakesKeyboard(), "the keyboard is still up once the first words are typed")
+
         // Two quick taps start one clip; they do not start and end one.
         button("video").doubleTap()
         XCTAssertTrue(eventually { self.words(self.button("video")) == "Stop clip" }, "the clip did not start")

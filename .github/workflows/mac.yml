@@ -72,7 +72,7 @@ jobs:
         # The walk through the app is made twice on each: as an iPhone, and as an iPad.
         suite: ${{ fromJSON(needs.scope.outputs.suites) }}
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - name: Choose the newest Xcode

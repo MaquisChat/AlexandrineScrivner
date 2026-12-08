@@ -14,6 +14,18 @@ class Walk: XCTestCase {
         app.launchArguments = ["-uiTesting", "-resetSessions"]
     }
 
+    private var firstFailureShown = false
+
+    /// The screen as it was when the first check failed, which says more about why than anything
+    /// written afterwards.
+    override func record(_ issue: XCTIssue) {
+        if !firstFailureShown {
+            firstFailureShown = true
+            shot("first-failure")
+        }
+        super.record(issue)
+    }
+
     // MARK: - Helpers
 
     func shot(_ name: String) {

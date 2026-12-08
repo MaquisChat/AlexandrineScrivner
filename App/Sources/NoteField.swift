@@ -19,7 +19,7 @@ struct NoteField: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> UITextView {
-        let view = UITextView()
+        let view = NoteTextView()
         view.delegate = context.coordinator
         view.isScrollEnabled = false
         view.backgroundColor = .clear
@@ -98,12 +98,38 @@ struct NoteField: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             parent.focus.isWriting = true
+            Trace.note("note field: has the keyboard")
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
             parent.focus.isWriting = false
+            Trace.note("note field: gave the keyboard up\(textView.window == nil ? " (it is off the screen)" : "")")
         }
     }
+}
+
+/// The text view notes are typed into. It differs from a plain one only in the simulator, where
+/// it says when it is put on the screen and taken off it, and what asked it to give the keyboard
+/// up: a walkthrough that finds the keyboard gone can then say why it went.
+final class NoteTextView: UITextView {
+    override func willMove(toWindow newWindow: UIWindow?) {
+        super.willMove(toWindow: newWindow)
+        Trace.note("note field: \(newWindow == nil ? "taken off the screen" : "put on the screen")")
+    }
+
+    #if targetEnvironment(simulator)
+    override func resignFirstResponder() -> Bool {
+        let had = isFirstResponder
+        let gave = super.resignFirstResponder()
+        if had, gave {
+            // The names of what called this, nearest first: nothing of the owner's is in them.
+            for frame in Thread.callStackSymbols.dropFirst().prefix(16) {
+                Trace.note("note field: asked to give the keyboard up by \(frame)")
+            }
+        }
+        return gave
+    }
+    #endif
 }
 
 /// The box an older note is changed in: the whole note, with the cursor at its end and the
