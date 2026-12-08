@@ -243,6 +243,14 @@ print_what_was_written() {
   done
 }
 
+# How long one walk may take before it is given up as hung. A walk on the iPad asks the screen
+# several hundred questions (every stroke is measured first), and on the slower kind of hosted
+# Mac one question was measured at five seconds: the longest walk then needs about an hour.
+allowance=900
+if [ "$SUITE" = "pad" ]; then
+  allowance=5400
+fi
+
 # The walks, run once. `test` builds them first; `test-without-building` runs what is built.
 run_walks() {
   xcodebuild "$1" \
@@ -252,8 +260,8 @@ run_walks() {
     ${only[@]+"${only[@]}"} \
     -parallel-testing-enabled NO \
     -test-timeouts-enabled YES \
-    -default-test-execution-time-allowance 900 \
-    -maximum-test-execution-time-allowance 900 \
+    -default-test-execution-time-allowance "$allowance" \
+    -maximum-test-execution-time-allowance "$allowance" \
     -derivedDataPath build/DerivedData-walkthrough \
     -resultBundlePath "$RESULT" \
     2>&1 | scrub | tee -a "$LOG" | grep -E "^(Test Case|Test Suite|\*\*|.*error:|.*: error|Testing started|.*passed|.*failed)"
@@ -269,7 +277,7 @@ simulator_was_not_ready() {
   if grep -qE "^Test Case '-\[" <<< "$part"; then
     return 1
   fi
-  grep -qE "failed to initialize for UI testing|Timed out waiting for AX loaded|Failed to launch the test runner|Lost connection to the test runner|Unable to boot the Simulator|Early unexpected exit" <<< "$part"
+  grep -qE "failed to initialize for UI testing|Timed out waiting for AX loaded|Failed to (install or )?launch the test runner|hung before establishing connection|Lost connection to the test runner|Unable to boot the Simulator|Early unexpected exit" <<< "$part"
 }
 
 # Pictures of the simulator's screen are taken by this Mac whenever a walk asks for one, which it

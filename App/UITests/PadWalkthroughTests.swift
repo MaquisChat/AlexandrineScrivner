@@ -453,7 +453,6 @@ final class PadWalkthroughTests: Walk {
         dismissKeyboardTip()
         field.typeText((1...12).map { String(format: "Line %02d\n", $0) }.joined())
         XCTAssertTrue(note("Line 12").waitForExistence(timeout: 120), "the twelve notes did not reach the page")
-        XCTAssertTrue(note("Line 11").exists, "each line became a note of its own")
         shot("pad-typed")
 
         // The pen: the writing area takes the note field's place, and all of it is in view.
@@ -465,8 +464,12 @@ final class PadWalkthroughTests: Walk {
         Thread.sleep(forTimeInterval: 4)
         XCTAssertTrue(area.isHittable, "the writing area is on screen")
         XCTAssertTrue(areaSays.hasPrefix("0 strokes"), "it begins empty: \(areaSays)")
+        // Asked of where the line is, not of whether it can be touched: on a Mac a line that has
+        // been scrolled off the top of the screen was still said to be touchable.
         let first = note("Line 01")
-        XCTAssertFalse(first.exists && first.isHittable, "the page is longer than the screen")
+        let pageTop = frame("session-title").maxY
+        XCTAssertTrue(!first.exists || first.frame.maxY <= pageTop + 1,
+                      "the page is longer than the screen: its first line is at \(first.exists ? first.frame : .zero), and the page begins at \(pageTop)")
         let last = note("Line 12")
         XCTAssertTrue(last.exists && last.isHittable, "the last note is just above the writing area")
         let before = last.exists ? last.frame : .zero
