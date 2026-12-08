@@ -21,6 +21,11 @@ enum ThisDevice {
         return DeviceInfo(model: model, os: os, app: appVersion)
     }
 
+    /// What the app calls the device it is running on, in a sentence: "this iPad" or "this iPhone".
+    @MainActor static var name: String {
+        UIDevice.current.userInterfaceIdiom == .pad ? "this iPad" : "this iPhone"
+    }
+
     /// The hardware model, such as "iPhone18,1". In the simulator, the model being simulated.
     static var model: String {
         if let simulated = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"] {

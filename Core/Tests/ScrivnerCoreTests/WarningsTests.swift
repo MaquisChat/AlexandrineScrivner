@@ -45,7 +45,7 @@ final class WarningsTests: XCTestCase {
         let low = ReadinessWarning.check(freeBytes: 1_200_000_000, batteryLevel: 0.15, isCharging: false)
         XCTAssertEqual(low, [.lowStorage(freeBytes: 1_200_000_000), .lowBattery(percent: 15)])
         XCTAssertEqual(low.map(\.text), ["Only 1.2 GB of storage is free. A long session with video may not fit.",
-                                         "The battery is at 15 % and the phone is not charging."])
+                                         "The battery is at 15 % and this device is not charging."])
         XCTAssertEqual(ReadinessWarning.lowStorage(freeBytes: 85_000_000).text, "Only 85 MB of storage is free. A long session with video may not fit.")
         XCTAssertEqual(ReadinessWarning.check(freeBytes: 1_200_000_000, batteryLevel: 0.15, isCharging: true), [.lowStorage(freeBytes: 1_200_000_000)])
         XCTAssertEqual(ReadinessWarning.check(freeBytes: 2_000_000_000, batteryLevel: 0.20, isCharging: false), [])

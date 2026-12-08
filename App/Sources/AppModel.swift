@@ -62,6 +62,13 @@ final class AppModel: ObservableObject {
         // A zip left from a share that was never finished (the app was closed with the sheet up).
         ShareSession.clearWaitingRoom()
         refreshInstallWarning()
+        #if targetEnvironment(simulator)
+        // For the walk that shows handwriting on an iPhone, which offers no way to make any:
+        // a finished session that already holds a block.
+        if arguments.contains("-uiTestingSeedInk") {
+            InkSeed.makeSession(in: sessionsRoot)
+        }
+        #endif
         repairSessionsThatWereCutOff()
         refresh()
     }
@@ -130,7 +137,7 @@ final class AppModel: ObservableObject {
         do {
             sharing = SharedZip(url: try ShareSession.zip(of: summary.folder.url), sessionId: summary.id)
         } catch {
-            problem = "The session could not be made ready to share. Check that the phone has free storage, then try again."
+            problem = "The session could not be made ready to share. Check that this device has free storage, then try again."
         }
     }
 
@@ -183,7 +190,7 @@ final class AppModel: ObservableObject {
                                                  standInLocation: standInLocationIsOn, style: clockStyle,
                                                  clipBreaksItself: standInCameraBreaks)
         } catch {
-            problem = "The session could not be started. Check that the phone has free storage, then try again."
+            problem = "The session could not be started. Check that this device has free storage, then try again."
         }
         refresh()
     }

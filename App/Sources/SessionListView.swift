@@ -59,7 +59,7 @@ struct SessionListView: View {
             .accessibilityIdentifier("confirm-delete")
             Button("Keep it", role: .cancel) { deleting = nil }
         } message: {
-            Text("Its recording, photos, video clips and notes will be removed from this iPhone. This cannot be undone.")
+            Text("Its recording, photos, video clips and notes will be removed from \(ThisDevice.name). This cannot be undone.")
         }
         .alert("Before you start", isPresented: Binding(get: { model.readiness != nil }, set: { if !$0 { model.readiness = nil } })) {
             Button("Start anyway") {
