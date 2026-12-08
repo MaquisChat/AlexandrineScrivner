@@ -3,10 +3,59 @@ import XCTest
 
 /// Drives the app the way a person would, with stand-in hardware, and photographs each screen.
 ///
-/// Four walks, run in name order. The third leaves a finished session behind, which
-/// tools/mac-walkthrough.sh copies out of the simulator and gives to the session checker.
+/// The walks on an iPhone, run in name order. The third clears the sessions that were there; the
+/// sessions left at the end are copied out of the simulator by tools/mac-walkthrough.sh and given
+/// to the session checker.
 /// The simulator on a hosted Mac is slow, so waits are generous and typed lines are short.
 final class WalkthroughTests: Walk {
+    // MARK: - Helpers for the last walk
+
+    /// The row of the list whose words contain these, wherever it is in the list. The list only
+    /// builds the rows that are in view, so it is moved up a few times if the row is not found.
+    private func sessionRow(saying words: String) -> XCUIElement {
+        let rows = app.buttons.matching(identifier: "session-row")
+            .matching(NSPredicate(format: "label CONTAINS %@", words))
+        if !rows.firstMatch.waitForExistence(timeout: 15) {
+            for _ in 0..<3 {
+                if rows.firstMatch.exists || anything(saying: words).exists { break }
+                app.swipeUp()
+            }
+        }
+        // However the system has grouped the row's words: the row itself, or the words inside it.
+        return rows.firstMatch.exists ? rows.firstMatch : anything(saying: words)
+    }
+
+    /// True if anything has opened over the page: an editor, a player, the session's details, or
+    /// anything to write by hand with.
+    private var somethingHasOpened: Bool {
+        element("writing-area").exists || button("tool-pen").exists || button("ink-done").exists
+            || button("save-note").exists || element("clip-player").exists || button("details-save").exists
+    }
+
+    /// An iPhone shows handwriting and offers nothing to write or change it with: the block is on
+    /// the page, there is no pen and no writing area, and tapping the block opens nothing.
+    private func handwritingIsShownAndNoMore(in layout: String, picture: String) {
+        let ink = all("ink-row", startingWith: "Handwriting made at").firstMatch
+        if !ink.waitForExistence(timeout: 30) || !ink.isHittable {
+            // The page builds its rows as they come into view, and opens at its foot: look further up it.
+            app.swipeDown()
+        }
+        XCTAssertTrue(ink.waitForExistence(timeout: 30), "the handwriting is on the page in the \(layout)")
+        XCTAssertFalse(button("tool-pen").exists, "an iPhone offers no pen (\(layout))")
+        XCTAssertFalse(element("writing-area").exists, "an iPhone has no writing area (\(layout))")
+        shot(picture)
+        if ink.exists && ink.isHittable {
+            ink.tap()
+            XCTAssertFalse(eventually(within: 4) { somethingHasOpened },
+                           "tapping handwriting on an iPhone opens nothing (\(layout))")
+            XCTAssertTrue(button("close").exists && button("close").isHittable,
+                          "after the tap the session's page is still what is showing (\(layout))")
+        } else if ink.exists {
+            XCTFail("the handwriting is on the page in the \(layout), but not where a finger can reach it")
+            describeScreen("ink-on-the-phone-out-of-reach")
+        }
+    }
+
     // MARK: - The walks
 
     /// The list when empty, settings, and a session started with location off; then deleting it.
@@ -485,5 +534,47 @@ final class WalkthroughTests: Walk {
         shot("recovered-with-a-clip")
         press(button("close"), "close")
         XCTAssertTrue(button("new-session").waitForExistence(timeout: 60))
+    }
+
+    /// A session with handwriting in it, as an iPhone shows it. The app makes the session itself
+    /// when it is launched this way (in the simulator only): finished, titled "Seeded handwriting",
+    /// with one block of handwriting between two notes. An iPhone shows the block in both layouts
+    /// and offers nothing to write or change it with. Runs last, without a reset, so the seeded
+    /// session joins the others for the checker.
+    func test7InkOnThePhone() {
+        app.launchArguments = ["-uiTesting", "-uiTestingSeedInk"]
+        launch()
+        let row = sessionRow(saying: "Seeded handwriting")
+        guard row.waitForExistence(timeout: 60) else {
+            XCTFail("the list has no session called \"Seeded handwriting\"")
+            describeScreen("no-seeded-session")
+            shot("no-seeded-session")
+            return
+        }
+        shot("list-with-the-seeded-session")
+        row.tap()
+        guard button("close").waitForExistence(timeout: 90) else {
+            XCTFail("the seeded session did not open as a finished session, with Close")
+            describeScreen("seeded-session-not-open")
+            shot("seeded-session-not-open")
+            return
+        }
+        XCTAssertFalse(button("stop").exists, "a finished session shows Close and not Stop")
+
+        // The layout it opens in, whichever was used last; then the other.
+        let opensInTheMargin = words(element("layout-switch")).hasPrefix("Layout: times in the margin")
+        handwritingIsShownAndNoMore(in: opensInTheMargin ? "margin layout" : "plain page",
+                                    picture: opensInTheMargin ? "ink-on-the-phone-margin" : "ink-on-the-phone-plain")
+        press(button("layout-switch"), "layout-switch")
+        let other = opensInTheMargin ? "Layout: plain page" : "Layout: times in the margin"
+        XCTAssertTrue(eventually { words(element("layout-switch")).hasPrefix(other) }, "the other layout did not appear")
+        handwritingIsShownAndNoMore(in: opensInTheMargin ? "plain page" : "margin layout",
+                                    picture: opensInTheMargin ? "ink-on-the-phone-plain" : "ink-on-the-phone-margin")
+
+        // Back in the layout it opened in, and closed.
+        press(button("layout-switch"), "layout-switch")
+        XCTAssertTrue(eventually { !words(element("layout-switch")).hasPrefix(other) }, "the first layout did not come back")
+        press(button("close"), "close")
+        XCTAssertTrue(button("new-session").waitForExistence(timeout: 60), "closing did not return to the list")
     }
 }

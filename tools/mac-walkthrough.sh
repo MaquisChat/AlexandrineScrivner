@@ -12,7 +12,8 @@
 # SCRIVNER_WALKS="test3AWholeSession testPad0AStrokeDoesNotMoveThePage" runs only those walks, each
 # in the suite it belongs to; a suite with none of them says so and ends at once. Without it every
 # walk of the suite runs. With only some walks run, a session folder may not have been left
-# behind, and that is then not counted as a failure.
+# behind, and that is then not counted as a failure, unless one of them is a walk that must leave
+# handwriting behind: every walk on the iPad, and test7InkOnThePhone on the iPhone.
 # The log is saved to build/logs/walkthrough-<suite>-<time>.log, scrubbed like the other logs.
 # The session folders the app wrote in the simulator are copied to
 # build/walkthrough-sessions-<suite>/ and checked with scrivner-check: what the app writes must be
@@ -293,7 +294,19 @@ container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>>"$LOG
   || fail "the app's files could not be found in the simulator"
 rm -rf "$SESSIONS"
 mkdir -p "$SESSIONS"
+# Whether the walks that ran must leave handwriting behind for the checker: every walk on the
+# iPad does, and on the iPhone the one that shows a session with handwriting in it (which ran if
+# it was named, or if every walk ran).
+leaves_ink=0
+if [ "$SUITE" = "pad" ]; then
+  leaves_ink=1
+else
+  case " ${WALKS:-test7InkOnThePhone} " in
+    *" test7InkOnThePhone "*) leaves_ink=1 ;;
+  esac
+fi
 if [ -n "$WALKS" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
+  [ "$leaves_ink" = "0" ] || fail "a walk that leaves handwriting behind ran, but the app left no session folder for the checker"
   echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
   echo "WALKTHROUGH OK (${count:-0} screenshots; only: $WALKS)"
   exit 0
@@ -334,11 +347,9 @@ if [ "$SUITE" = "phone" ]; then
   case " ${WALKS:-test5AClip} " in
     *" test5AClip "*) [ "$clips_checked" -gt 0 ] || fail "the clip walk ran but left no clip for the checker" ;;
   esac
-else
-  case " ${WALKS:-testPad0AStrokeDoesNotMoveThePage} " in
-    *" testPad0AStrokeDoesNotMoveThePage "*|*" testPad1WritingByHand "*)
-      [ "$ink_checked" -gt 0 ] || fail "a handwriting walk ran but left no handwriting picture for the checker" ;;
-  esac
+fi
+if [ "$leaves_ink" = "1" ]; then
+  [ "$ink_checked" -gt 0 ] || fail "a walk that leaves handwriting behind ran, but left no handwriting picture for the checker"
 fi
 # A handwriting picture is dark ink on solid white: one that can be seen through would show as
 # black on black in some viewers.
