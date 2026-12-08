@@ -96,7 +96,7 @@ for runtime, devices in json.load(sys.stdin).get("devices", {}).items():
             rank = 3
         elif suite == "pad" and name.startswith("iPad mini"):
             rank = 2
-        elif suite == "pad" and name.startswith("iPad"):
+        elif suite == "pad" and (name.startswith("iPad") or name == "Scrivner iPad"):
             rank = 1
         else:
             continue
@@ -199,24 +199,93 @@ print_trace() {
   tail -n 600 "$files/Library/Caches/walk-trace.txt" | cut -c1-300 | scrub
 }
 
+# What the app wrote, printed: the files, each handwriting picture with what is written inside it,
+# and each session's record and notes, as the workbench and a person would read them.
+print_what_was_written() {
+  local picture name record tool
+  find "$SESSIONS" -type f | sort | sed 's/^/  /'
+  tool="${exiftool:-}"
+  if [ -z "$tool" ]; then
+    tool="$(tools/get-exiftool.sh 2>>"$LOG" | tail -1)" || tool=""
+  fi
+  # The handwriting pictures themselves, as they would be shared and imported.
+  mkdir -p "$SHOTS-small"
+  while IFS= read -r picture; do
+    [ -n "$picture" ] || continue
+    sips -g pixelWidth -g pixelHeight -g hasAlpha "$picture" 2>/dev/null | sed 's/^/  /' | scrub
+    # Everything the workbench's reader finds inside it: whether the time and the device read back.
+    if [ -n "$tool" ] && [ -x "$tool" ]; then
+      "$tool" -a -G1 -s --System:all "$picture" 2>&1 | sed 's/^/  /' | scrub
+    fi
+    name="$(basename "$(dirname "$(dirname "$picture")")" | tr ' /' '__')__ink__$(basename "${picture%.png}").jpg"
+    sips -Z 1600 -s format jpeg -s formatOptions 70 "$picture" --out "$SHOTS-small/$name" >/dev/null 2>&1 || continue
+    echo "-----BEGIN SCREENSHOT $name-----"
+    base64 -i "$SHOTS-small/$name" | fold -w 160
+    echo "-----END SCREENSHOT-----"
+  done <<< "$(find "$SESSIONS" -type f -path '*/ink/*.png' | sort)"
+  for record in "$SESSIONS"/*/session.json "$SESSIONS"/*/notes.md; do
+    [ -f "$record" ] || continue
+    echo "-----BEGIN SCREEN DESCRIPTION $(basename "$(dirname "$record")" | tr ' /' '__')__$(basename "$record").txt-----"
+    head -c 40000 "$record"
+    echo
+    echo "-----END SCREEN DESCRIPTION-----"
+  done
+}
+
+# The walks, run once. `test` builds them first; `test-without-building` runs what is built.
+run_walks() {
+  xcodebuild "$1" \
+    -project App/Scrivner.xcodeproj \
+    -scheme Scrivner \
+    -destination "platform=iOS Simulator,id=$SIMULATOR" \
+    ${only[@]+"${only[@]}"} \
+    -parallel-testing-enabled NO \
+    -test-timeouts-enabled YES \
+    -default-test-execution-time-allowance 900 \
+    -maximum-test-execution-time-allowance 900 \
+    -derivedDataPath build/DerivedData-walkthrough \
+    -resultBundlePath "$RESULT" \
+    2>&1 | scrub | tee -a "$LOG" | grep -E "^(Test Case|Test Suite|\*\*|.*error:|.*: error|Testing started|.*passed|.*failed)"
+  # The first command's own result: nothing may come between the pipeline and this line.
+  return "${PIPESTATUS[0]}"
+}
+
+# True when the log, from the line after the one given, shows that no walk began and that the
+# reason was the simulator or the test runner not being ready. That says nothing about the app.
+simulator_was_not_ready() {
+  local part
+  part="$(tail -n "+$(( $1 + 1 ))" "$LOG")"
+  if grep -qE "^Test Case '-\[" <<< "$part"; then
+    return 1
+  fi
+  grep -qE "failed to initialize for UI testing|Timed out waiting for AX loaded|Failed to launch the test runner|Lost connection to the test runner|Unable to boot the Simulator|Early unexpected exit" <<< "$part"
+}
+
 echo "== walkthrough on $DEVICE${WALKS:+ (only: $WALKS)}" | tee -a "$LOG"
 rm -rf "$RESULT" "$SHOTS" "$SHOTS-raw" "$SHOTS-small" build/logs/hang-sample-*.txt
 watch_for_a_hang &
 watcher=$!
-xcodebuild test \
-  -project App/Scrivner.xcodeproj \
-  -scheme Scrivner \
-  -destination "platform=iOS Simulator,id=$SIMULATOR" \
-  ${only[@]+"${only[@]}"} \
-  -parallel-testing-enabled NO \
-  -test-timeouts-enabled YES \
-  -default-test-execution-time-allowance 900 \
-  -maximum-test-execution-time-allowance 900 \
-  -derivedDataPath build/DerivedData-walkthrough \
-  -resultBundlePath "$RESULT" \
-  2>&1 | scrub | tee -a "$LOG" | grep -E "^(Test Case|Test Suite|\*\*|.*error:|.*: error|Testing started|.*passed|.*failed)"
-# The first command's own result: nothing may come between the pipeline and this line.
-status="${PIPESTATUS[0]}"
+attempt=1
+seen="$(wc -l < "$LOG" | tr -d ' ')"
+run_walks test
+status=$?
+# A slow Mac's simulator is sometimes not ready when the walks are due to begin. Then nothing was
+# walked, so it is tried again, twice at most, without building again; the last time on a
+# simulator that has been shut down and started afresh.
+while [ "$status" -ne 0 ] && [ "$attempt" -lt 3 ] && simulator_was_not_ready "$seen"; do
+  attempt=$((attempt + 1))
+  echo "== the simulator was not ready and the walks never began; trying again ($attempt of 3)" | tee -a "$LOG"
+  if [ "$attempt" -eq 3 ]; then
+    xcrun simctl shutdown "$SIMULATOR" >>"$LOG" 2>&1 || true
+    xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true
+    xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || true
+  fi
+  sleep 30
+  rm -rf "$RESULT"
+  seen="$(wc -l < "$LOG" | tr -d ' ')"
+  run_walks test-without-building
+  status=$?
+done
 kill "$watcher" 2>/dev/null
 wait "$watcher" 2>/dev/null
 
@@ -281,6 +350,17 @@ fi
 print_trace
 if [ "$status" -ne 0 ]; then
   say_why
+  # What the app had written by then is kept and printed all the same.
+  files="$(app_files)" || files=""
+  if [ -n "$files" ] && [ -d "$files/Documents/Sessions" ]; then
+    echo "== what the app had written when the walk failed" | tee -a "$LOG"
+    rm -rf "$SESSIONS"
+    mkdir -p "$SESSIONS"
+    cp -R "$files/Documents/Sessions/." "$SESSIONS/" 2>>"$LOG" || true
+    if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
+      print_what_was_written
+    fi
+  fi
   fail "a step of the walkthrough did not pass (${count:-0} screenshots were still saved to $SHOTS)"
 fi
 # A walk that passed without leaving a single picture did not really run.
@@ -349,28 +429,9 @@ while IFS= read -r picture; do
   fi
 done <<< "$(find "$SESSIONS" -type f -path '*/ink/*.png' | sort)"
 
-# With SCRIVNER_PRINT_SCREENSHOTS=1, what the app wrote is printed too: the record of each session
-# and its notes, as the workbench and a person would read them.
+# With SCRIVNER_PRINT_SCREENSHOTS=1, what the app wrote is printed too.
 if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
-  find "$SESSIONS" -type f | sort | sed 's/^/  /'
-  # The handwriting pictures themselves, as they would be shared and imported.
-  mkdir -p "$SHOTS-small"
-  while IFS= read -r picture; do
-    [ -n "$picture" ] || continue
-    sips -g pixelWidth -g pixelHeight -g hasAlpha "$picture" 2>/dev/null | sed 's/^/  /' | scrub
-    name="$(basename "$(dirname "$(dirname "$picture")")" | tr ' /' '__')__ink__$(basename "${picture%.png}").jpg"
-    sips -Z 1600 -s format jpeg -s formatOptions 70 "$picture" --out "$SHOTS-small/$name" >/dev/null 2>&1 || continue
-    echo "-----BEGIN SCREENSHOT $name-----"
-    base64 -i "$SHOTS-small/$name" | fold -w 160
-    echo "-----END SCREENSHOT-----"
-  done <<< "$(find "$SESSIONS" -type f -path '*/ink/*.png' | sort)"
-  for record in "$SESSIONS"/*/session.json "$SESSIONS"/*/notes.md; do
-    [ -f "$record" ] || continue
-    echo "-----BEGIN SCREEN DESCRIPTION $(basename "$(dirname "$record")" | tr ' /' '__')__$(basename "$record").txt-----"
-    head -c 40000 "$record"
-    echo
-    echo "-----END SCREEN DESCRIPTION-----"
-  done
+  print_what_was_written
 fi
 
 echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos, $clips_checked clips and $ink_checked handwriting pictures looked inside${WALKS:+; only: $WALKS})"
