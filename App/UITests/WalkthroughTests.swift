@@ -675,10 +675,13 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(button("video").waitForExistence(timeout: 60))
 
         // The app is left in the middle of a clip: the clip ends there, the page says so, and it is not started again.
+        let asked = Date()
         press(button("video"), "video")
         XCTAssertTrue(clipHasRun(2), "the clip did not start")
         XCUIDevice.shared.press(.home)
-        Thread.sleep(forTimeInterval: 6)
+        Thread.sleep(forTimeInterval: 12)
+        // The clip began after it was asked for and ended at least twelve seconds before now.
+        let longestItCanBe = Date().timeIntervalSince(asked) - 12
         app.activate()
         XCTAssertTrue(marker("Video clip ended: the app left the screen").waitForExistence(timeout: 90), "the page says why the clip ended")
         XCTAssertTrue(eventually { self.words(self.element("notice")).contains("left the screen") }, "and the owner is told")
@@ -688,7 +691,8 @@ final class WalkthroughTests: XCTestCase {
         let left = clipRows(saying: "ended when the app left the screen").firstMatch
         XCTAssertTrue(left.waitForExistence(timeout: 60))
         if let length = lengthInSeconds(left) {
-            XCTAssertLessThan(length, 6, "the clip ended when the app was left, not when it came back")
+            XCTAssertLessThanOrEqual(Double(length), longestItCanBe + 1.5,
+                                     "the clip ended when the app was left, not when it came back")
         } else {
             XCTFail("the clip that ended by itself says how long it is")
         }

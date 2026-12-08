@@ -267,6 +267,8 @@ final class SessionModel: ObservableObject, Identifiable {
         guard clipRequest != nil else { return }
         Trace.note("clip: the app left the front")
         let left = SystemClock().now()
+        // The clip holds nothing from after this moment, however long the file takes to finish.
+        camera?.stopTakingPictures()
         let granted = UIApplication.shared.beginBackgroundTask(withName: "Finishing a video clip")
         Task {
             await endClip(by: .background, at: left)

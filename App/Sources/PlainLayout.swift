@@ -137,6 +137,7 @@ struct PlainLayout: View {
                     // Outside the part of the page that is built only as it comes into view: a
                     // box that was thrown away and made again would drop the keyboard.
                     NoteEntry(session: session, focus: focus, size: 19)
+                        .reportsNoteLine(session.isClipRecording)
                         .id("note-field")
                 }
                 .padding(.horizontal, 20)

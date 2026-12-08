@@ -40,6 +40,9 @@ final class StandInVideo {
     private var ticks = 0
     private var saidOnDisk = false
     private var isFinishing = false
+    /// How far into the clip the camera stopped taking pictures, if it was told to before the
+    /// file was finished.
+    private var stoppedAt: Double?
 
     init(breaksItself: Bool = false) {
         self.breaksItself = breaksItself
@@ -106,6 +109,19 @@ final class StandInVideo {
         self.timer = timer
     }
 
+    /// Stops taking pictures now, without finishing the file. A real camera stops by itself the
+    /// moment the app leaves the screen; this one is told, so that the clip is as long as the
+    /// time the app was in front and no longer, however late the file is finished.
+    func stopTakingPictures() {
+        guard timer != nil, stoppedAt == nil else { return }
+        timer?.invalidate()
+        timer = nil
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        writeUpTo(elapsed)
+        stoppedAt = elapsed
+        Trace.note("camera: stopped taking pictures \(Int(elapsed * 1000)) ms in")
+    }
+
     /// Completes the file. Returns its length in milliseconds. Throws if it could not be completed.
     func finish() async throws -> Int? {
         timer?.invalidate()
@@ -122,8 +138,11 @@ final class StandInVideo {
             sound = nil
             throw writer.error ?? CouldNotWrite()
         }
-        let elapsed = max(0.5, max(lastFrameAt + 0.1, ProcessInfo.processInfo.systemUptime - startedAt))
-        writeUpTo(elapsed)
+        let until = stoppedAt ?? (ProcessInfo.processInfo.systemUptime - startedAt)
+        let elapsed = max(0.5, max(lastFrameAt + 0.1, until))
+        if stoppedAt == nil {
+            writeUpTo(elapsed)
+        }
         picture.markAsFinished()
         sound?.markAsFinished()
         writer.endSession(atSourceTime: CMTime(seconds: elapsed, preferredTimescale: 600))

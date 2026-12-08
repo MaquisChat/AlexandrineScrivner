@@ -117,6 +117,7 @@ struct MarginLayout: View {
                     // Outside the part of the page that is built only as it comes into view: a
                     // box that was thrown away and made again would drop the keyboard.
                     noteField
+                        .reportsNoteLine(session.isClipRecording)
                         .id("note-field")
                 }
                 .padding(.top, 18)

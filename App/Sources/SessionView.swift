@@ -42,8 +42,11 @@ struct SessionView: View {
     @State private var playing: ClipToPlay?
     /// Where the page is written, as the layout in use reports it; the camera tile stays inside it.
     @State private var writingArea: CGRect = .zero
-    /// Where the camera tile is, as a unit point inside the writing area. It starts top right.
+    /// Where the owner has put the camera tile, as a unit point inside the writing area.
     @State private var tileAnchor = UnitPoint(x: 1, y: 0)
+    /// False until the owner drags the tile. Until then it places itself: top right, or bottom
+    /// right while the line being written is under that.
+    @State private var tileWasMoved = false
     @State private var tileDragStart: CGPoint?
 
     private let cover = BlankCover()
@@ -51,7 +54,9 @@ struct SessionView: View {
     var body: some View {
         ZStack {
             page
-            cameraTile
+                // Over the page, under the cover and the shade. It is told where the line being
+                // written is, and only the tile is drawn again when that moves.
+                .overlayPreferenceValue(NoteLineKey.self) { line in cameraTile(avoiding: line) }
             if covered {
                 cover.body(dismiss: { uncover() })
             } else if scenePhase != .active {
@@ -165,25 +170,26 @@ struct SessionView: View {
             })
     }
 
-    /// The camera tile, while a clip records: over the page, under the cover and the shade.
+    /// The camera tile, while a clip records. While the page is covered it is not drawn at all,
+    /// so nothing of it can be seen, touched or read out; the clip carries on without it.
     @ViewBuilder
-    private var cameraTile: some View {
-        if let counter = session.clipCounter, writingArea != .zero {
+    private func cameraTile(avoiding line: CGRect) -> some View {
+        if let counter = session.clipCounter, writingArea != .zero, !covered {
+            let anchor = tileWasMoved ? tileAnchor : CameraTile.startingAnchor(avoiding: line, in: writingArea)
             CameraTile(counter: counter, soundIsLive: session.clipSoundIsLive, size: CameraTile.size(in: writingArea),
                        isOnDisk: session.clipIsOnDisk)
                 .gesture(DragGesture(coordinateSpace: .named("session"))
                     .onChanged { drag in
-                        let start = tileDragStart ?? CameraTile.centre(for: tileAnchor, in: writingArea)
+                        let start = tileDragStart ?? CameraTile.centre(for: anchor, in: writingArea)
                         tileDragStart = start
+                        // From here on it stays where the owner puts it.
+                        tileWasMoved = true
                         tileAnchor = CameraTile.anchor(
                             forCentre: CGPoint(x: start.x + drag.translation.width, y: start.y + drag.translation.height),
                             in: writingArea)
                     }
                     .onEnded { _ in tileDragStart = nil })
-                .position(CameraTile.centre(for: tileAnchor, in: writingArea))
-                // While covered it takes no touches and is not read out, like the page under it.
-                .allowsHitTesting(!covered)
-                .accessibilityHidden(covered)
+                .position(CameraTile.centre(for: anchor, in: writingArea))
         }
     }
 
