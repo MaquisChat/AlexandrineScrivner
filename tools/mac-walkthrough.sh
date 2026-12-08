@@ -11,6 +11,10 @@
 # The log is saved to build/logs/walkthrough-<time>.log, scrubbed like the other logs.
 # The session folders the app wrote in the simulator are copied to build/walkthrough-sessions/ and
 # checked with scrivner-check: what the app writes must be a session folder the checker accepts.
+# In the simulator the app keeps a record of what it did (App/Sources/Trace.swift). With
+# SCRIVNER_PRINT_SCREENSHOTS=1 that record is printed, and after a failure so is everything else
+# that says why: each step the walk took with its time, the files the app wrote, where the app
+# was stuck if it stopped answering, and any crash report.
 # Last line: "WALKTHROUGH OK (<n> screenshots; <p> photos and <c> clips looked inside)" or
 # "WALKTHROUGH FAILED: <why>, log: <path>".
 set -uo pipefail
@@ -58,6 +62,71 @@ print(sorted(found)[-1][1] if found else "")
 xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true        # already booted is fine
 xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || fail "the simulator did not start"
 
+bundle="$(awk -F'= *' '/^BUNDLE_ID_PREFIX/ { print $2; exit }' App/Local.xcconfig).scrivner"
+
+# Where the app keeps its files in the simulator, or nothing if it is not installed yet.
+app_files() {
+  xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>/dev/null
+}
+
+# While the walks run: when the app's own record says its main thread has stopped answering, a
+# sample of the app is taken (three at most), which shows where it is stuck.
+watch_for_a_hang() {
+  local taken=0 said files pid
+  while sleep 4; do
+    files="$(app_files)" || continue
+    said="$(grep -c "main thread has not answered" "$files/Library/Caches/walk-trace.txt" 2>/dev/null || true)"
+    if [ "${said:-0}" -gt "$taken" ] && [ "$taken" -lt 3 ]; then
+      taken=$((taken + 1))
+      pid="$(pgrep -x Scrivner | head -1)"
+      [ -n "$pid" ] && sample "$pid" 2 -file "build/logs/hang-sample-$taken.txt" >/dev/null 2>&1
+    fi
+  done
+}
+
+# Everything that says why a walk failed, printed where it can be read back out of a log.
+say_why() {
+  local files
+  echo "== each step the walks took" | tee -a "$LOG"
+  grep -E "^ +t = |^Test Case|error:" "$LOG" | cut -c1-240 | tail -n 2500
+  files="$(app_files)" || true
+  echo "== the files the app wrote (sizes in bytes)" | tee -a "$LOG"
+  if [ -n "${files:-}" ] && [ -d "$files/Documents/Sessions" ]; then
+    (cd "$files/Documents/Sessions" && find . -type f -exec stat -f '%z %N' {} + 2>/dev/null | sort -k2) | scrub | tee -a "$LOG"
+  else
+    echo "(none could be found)" | tee -a "$LOG"
+  fi
+  for sample_file in build/logs/hang-sample-*.txt; do
+    [ -f "$sample_file" ] || continue
+    echo "== where the app was when it stopped answering ($(basename "$sample_file"))" | tee -a "$LOG"
+    head -n 140 "$sample_file" | cut -c1-260 | scrub
+  done
+  echo "== crash reports" | tee -a "$LOG"
+  local found=0
+  for report in "$HOME"/Library/Logs/DiagnosticReports/Scrivner*; do
+    [ -f "$report" ] || continue
+    found=1
+    echo "-- $(basename "$report")"
+    head -c 9000 "$report" | scrub
+    echo
+  done
+  [ "$found" = "1" ] || echo "(none)"
+  echo "== what the system logged about the app (errors and faults)" | tee -a "$LOG"
+  xcrun simctl spawn "$SIMULATOR" log show --last 25m --style compact \
+    --predicate 'process == "Scrivner" AND (messageType == error OR messageType == fault)' 2>/dev/null \
+    | cut -c1-300 | scrub | tail -n 120
+}
+
+# The app's own record of what it did, when it is asked for.
+print_trace() {
+  local files
+  [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ] || [ "${1:-}" = "always" ] || return 0
+  files="$(app_files)" || return 0
+  [ -f "$files/Library/Caches/walk-trace.txt" ] || return 0
+  echo "== the app's own record of what it did" | tee -a "$LOG"
+  tail -n 600 "$files/Library/Caches/walk-trace.txt" | cut -c1-300 | scrub
+}
+
 # Which walks: all of them, or the ones named in SCRIVNER_WALKS.
 only=()
 for walk in ${SCRIVNER_WALKS:-}; do
@@ -65,7 +134,9 @@ for walk in ${SCRIVNER_WALKS:-}; do
 done
 
 echo "== walkthrough on $DEVICE${SCRIVNER_WALKS:+ (only: $SCRIVNER_WALKS)}" | tee -a "$LOG"
-rm -rf "$RESULT" build/screenshots build/screenshots-raw
+rm -rf "$RESULT" build/screenshots build/screenshots-raw build/logs/hang-sample-*.txt
+watch_for_a_hang &
+watcher=$!
 xcodebuild test \
   -project App/Scrivner.xcodeproj \
   -scheme Scrivner \
@@ -80,6 +151,8 @@ xcodebuild test \
   2>&1 | scrub | tee -a "$LOG" | grep -E "^(Test Case|Test Suite|\*\*|.*error:|.*: error|Testing started|.*passed|.*failed)"
 # The first command's own result: nothing may come between the pipeline and this line.
 status="${PIPESTATUS[0]}"
+kill "$watcher" 2>/dev/null
+wait "$watcher" 2>/dev/null
 
 # The pictures are kept whether or not every step passed: a failed step's picture says why.
 echo "== screenshots" | tee -a "$LOG"
@@ -139,13 +212,16 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   done
 fi
 
-[ "$status" -eq 0 ] || fail "a step of the walkthrough did not pass (${count:-0} screenshots were still saved to build/screenshots)"
+print_trace
+if [ "$status" -ne 0 ]; then
+  say_why
+  fail "a step of the walkthrough did not pass (${count:-0} screenshots were still saved to build/screenshots)"
+fi
 # A walk that passed without leaving a single picture did not really run.
 [ "${count:-0}" -gt 0 ] || fail "the walkthrough passed but saved no screenshots"
 
 # What the app wrote. The last step of the walkthrough leaves one finished session behind for this.
 echo "== the session folders the app wrote" | tee -a "$LOG"
-bundle="$(awk -F'= *' '/^BUNDLE_ID_PREFIX/ { print $2; exit }' App/Local.xcconfig).scrivner"
 xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || true
 container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>>"$LOG")" \
   || fail "the app's files could not be found in the simulator"

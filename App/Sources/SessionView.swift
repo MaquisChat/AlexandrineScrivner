@@ -90,6 +90,8 @@ struct SessionView: View {
                     // If it could not be finished, stay here, where the reason is shown.
                     if session.isFinished {
                         model.closeSession()
+                    } else {
+                        Trace.note("stop: the session is not finished, so its screen stays open")
                     }
                 }
             }
@@ -167,7 +169,8 @@ struct SessionView: View {
     @ViewBuilder
     private var cameraTile: some View {
         if let counter = session.clipCounter, writingArea != .zero {
-            CameraTile(counter: counter, soundIsLive: session.clipSoundIsLive, size: CameraTile.size(in: writingArea))
+            CameraTile(counter: counter, soundIsLive: session.clipSoundIsLive, size: CameraTile.size(in: writingArea),
+                       isOnDisk: session.clipIsOnDisk)
                 .gesture(DragGesture(coordinateSpace: .named("session"))
                     .onChanged { drag in
                         let start = tileDragStart ?? CameraTile.centre(for: tileAnchor, in: writingArea)

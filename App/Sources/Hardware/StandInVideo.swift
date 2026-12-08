@@ -5,11 +5,12 @@ import ScrivnerCore
 import UIKit
 
 /// A video camera for where there is none to use yet: the simulator, the UI walkthrough, and this
-/// stage of the app. It writes a real, small `.mov` as the clip goes on: one drawn frame a second
-/// that says what it is and the time, a silent sound track when the clip may have sound and none
-/// when it may not, and the same time, device and place inside the file that a real clip will
-/// carry. The file is written in pieces, so that what is on disk can still be read if the app is
-/// closed in the middle of a clip. Stage 1c replaces it with the camera.
+/// stage of the app. It writes a real, small `.mov` as the clip goes on: four drawn frames a
+/// second that say what it is and the time, a silent sound track when the clip may have sound
+/// and none when it may not, and the same time, device and place inside the file that a real
+/// clip will carry. The file is written in pieces of a second, each frame leaving the encoder as
+/// soon as it is given, so that what is on disk can still be read if the app is closed in the
+/// middle of a clip. Stage 1c replaces it with the camera.
 @MainActor
 final class StandInVideo {
     struct CouldNotWrite: Error {}
@@ -21,6 +22,7 @@ final class StandInVideo {
     private static let width = 320
     private static let height = 240
     private static let soundRate = 8_000.0
+    private static let framesASecond = 4
 
     private let breaksItself: Bool
     private var writer: AVAssetWriter?
@@ -35,6 +37,9 @@ final class StandInVideo {
     private var startedAt: TimeInterval = 0
     private var lastFrameAt: Double = -1
     private var soundWrittenUntil: Double = 0
+    private var ticks = 0
+    private var saidOnDisk = false
+    private var isFinishing = false
 
     init(breaksItself: Bool = false) {
         self.breaksItself = breaksItself
@@ -47,11 +52,19 @@ final class StandInVideo {
         writer.movieFragmentInterval = CMTime(value: 1, timescale: 1)
         writer.metadata = Self.metadata(for: request)
 
+        // No frame is held back to be put in a different order, and one frame a second stands on
+        // its own: otherwise the encoder keeps the first seconds to itself, and a clip cut off
+        // early has nothing on disk.
         let picture = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.h264,
             AVVideoWidthKey: Self.width,
             AVVideoHeightKey: Self.height,
-        ])
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAllowFrameReorderingKey: false,
+                AVVideoMaxKeyFrameIntervalKey: Self.framesASecond,
+                AVVideoAverageBitRateKey: 160_000,
+            ] as [String: Any],
+        ] as [String: Any])
         picture.expectsMediaDataInRealTime = true
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: picture, sourcePixelBufferAttributes: [
             kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
@@ -86,7 +99,7 @@ final class StandInVideo {
         soundWrittenUntil = 0
         writeUpTo(0)
 
-        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1 / Double(Self.framesASecond), repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
         RunLoop.main.add(timer, forMode: .common)
@@ -97,7 +110,18 @@ final class StandInVideo {
     func finish() async throws -> Int? {
         timer?.invalidate()
         timer = nil
-        guard let writer, let picture, let url else { throw CouldNotWrite() }
+        // Once only: a file cannot be finished twice.
+        guard !isFinishing, let writer, let picture, let url else { throw CouldNotWrite() }
+        isFinishing = true
+        guard writer.status == .writing else {
+            // The writer gave up by itself. What it had written is left where it is.
+            Trace.note("camera: nothing to finish, the writer had stopped (status \(writer.status.rawValue), \(Self.bytes(url)) bytes on disk)")
+            self.writer = nil
+            self.picture = nil
+            adaptor = nil
+            sound = nil
+            throw writer.error ?? CouldNotWrite()
+        }
         let elapsed = max(0.5, max(lastFrameAt + 0.1, ProcessInfo.processInfo.systemUptime - startedAt))
         writeUpTo(elapsed)
         picture.markAsFinished()
@@ -108,8 +132,22 @@ final class StandInVideo {
         self.picture = nil
         adaptor = nil
         sound = nil
-        guard writer.status == .completed else { throw writer.error ?? CouldNotWrite() }
-        return Self.length(of: url) ?? Int((elapsed * 1000).rounded())
+        guard writer.status == .completed else {
+            Trace.note("camera: the file could not be finished (status \(writer.status.rawValue))")
+            throw writer.error ?? CouldNotWrite()
+        }
+        let length = Self.length(of: url)
+        Trace.note("camera: finished after \(Int(elapsed * 1000)) ms, \(Self.bytes(url)) bytes on disk, the file's own length \(length ?? -1) ms")
+        return length ?? Int((elapsed * 1000).rounded())
+    }
+
+    /// True when the file is there and has something in it.
+    nonisolated static func holdsSomething(_ url: URL) -> Bool {
+        bytes(url) > 0
+    }
+
+    private nonisolated static func bytes(_ url: URL) -> Int {
+        ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
     }
 
     /// A video file's own length in milliseconds, or nil if it cannot be read or has none.
@@ -125,20 +163,33 @@ final class StandInVideo {
     private func tick() {
         guard let writer, writer.status == .writing else {
             // The writer has failed under us: say so once.
+            Trace.note("camera: the writer is no longer writing (status \(self.writer?.status.rawValue ?? -1), \(String(describing: self.writer?.error)))")
             stopByItself()
             return
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
         if breaksItself && elapsed >= 2 {
+            Trace.note("camera: stopping by itself, as the walkthrough asked")
             stopByItself()
             return
         }
         writeUpTo(elapsed)
+        #if targetEnvironment(simulator)
+        // For the walkthrough's record: when the file first holds something, and now and then how much.
+        ticks += 1
+        if let url, ticks % (Self.framesASecond * 2) == 0 || (!saidOnDisk && Self.holdsSomething(url)) {
+            saidOnDisk = saidOnDisk || Self.holdsSomething(url)
+            Trace.note("camera: \(Int(elapsed * 1000)) ms in, \(Self.bytes(url)) bytes on disk")
+        }
+        #endif
     }
 
     /// The camera has stopped without being asked. What it wrote is finished off and kept.
     private func stopByItself() {
         guard timer != nil else { return }
+        // No more frames from here on, and this is not begun twice.
+        timer?.invalidate()
+        timer = nil
         Task {
             _ = try? await self.finish()
             self.onStopped?()

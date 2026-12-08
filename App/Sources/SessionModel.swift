@@ -37,6 +37,8 @@ final class SessionModel: ObservableObject, Identifiable {
     @Published private(set) var clipSoundIsLive = false
     /// Whether the screen is being kept awake. Shown to the automatic walkthrough only.
     @Published private(set) var screenIsKeptAwake = false
+    /// Whether the clip being recorded has anything on disk yet. Shown to the automatic walkthrough only.
+    @Published private(set) var clipIsOnDisk = false
 
     private let controller: SessionController
     private var timer: Timer?
@@ -52,6 +54,11 @@ final class SessionModel: ObservableObject, Identifiable {
     /// When a clip last started or ended, on the device's running clock: a second tap within a
     /// second of that is taken to be the same tap.
     private var clipChangedAt: TimeInterval = -.infinity
+    /// True just after a clip starts or ends, until the app has caught up with what was tapped
+    /// meanwhile. Starting the camera can hold the app for a moment; a second tap made in that
+    /// moment arrives late, and must still be taken to be the same tap.
+    private var clipIsSettling = false
+    private var lastVideoTapAt: TimeInterval = -.infinity
     /// The walkthrough can ask for a camera that stops by itself (simulator only).
     private let clipBreaksItself: Bool
     private var backgroundObserver: NSObjectProtocol?
@@ -130,20 +137,32 @@ final class SessionModel: ObservableObject, Identifiable {
     /// written, at once; a clip that is recording is then finished off, and the session is
     /// complete when its file is in.
     func stop() async {
+        Trace.note("stop: asked (clip in hand: \(clipRequest != nil))")
         draft = ""
         controller.stop()
+        Trace.note("stop: the recorder has stopped (finished: \(controller.isFinished))")
         publish()
         await endClip(by: .stop)
         publish()
+        Trace.note("stop: done (finished: \(controller.isFinished), notices: \(controller.notices.count))")
     }
 
     // MARK: - Video clips
 
     /// The Video button: starts a clip, or ends the one that is recording.
     func toggleClip() {
-        // Not while a clip is being ended, and not within a second of the last start or end, so
-        // that a double tap starts one clip and does not start and end one.
-        guard clipEnding == nil, ProcessInfo.processInfo.systemUptime - clipChangedAt >= 1 else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        let sinceTap = now - lastVideoTapAt
+        lastVideoTapAt = now
+        // Not while a clip is being ended, not until the last start or end has settled, and not
+        // within a second after that, so that a double tap starts one clip and does not start
+        // and end one.
+        guard clipEnding == nil, !clipIsSettling, now - clipChangedAt >= 1 else {
+            Trace.note("video tap ignored (\(Self.ms(sinceTap)) after the last tap, \(Self.ms(now - clipChangedAt)) after the last change, settling: \(clipIsSettling), ending: \(clipEnding != nil))")
+            return
+        }
+        let does = clipRequest != nil ? "ends the clip" : "starts a clip"
+        Trace.note("video tap taken (\(Self.ms(sinceTap)) after the last tap, \(Self.ms(now - clipChangedAt)) after the last change): " + does)
         if clipRequest != nil {
             Task { await endClip(by: .user) }
         } else {
@@ -151,23 +170,54 @@ final class SessionModel: ObservableObject, Identifiable {
         }
     }
 
+    /// A clip has just started or ended. Taps on the Video button are not taken until the app has
+    /// come round a few times since (so that a tap which was waiting behind the change has been
+    /// seen, and dropped), and then for a second more.
+    private func clipChanged() {
+        clipChangedAt = ProcessInfo.processInfo.systemUptime
+        clipIsSettling = true
+        settle(turnsLeft: 3)
+    }
+
+    private func settle(turnsLeft: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if turnsLeft > 1 {
+                    self.settle(turnsLeft: turnsLeft - 1)
+                } else {
+                    self.clipIsSettling = false
+                    self.clipChangedAt = ProcessInfo.processInfo.systemUptime
+                }
+            }
+        }
+    }
+
+    private static func ms(_ seconds: TimeInterval) -> String {
+        seconds.isFinite ? "\(Int((seconds * 1000).rounded())) ms" : "never"
+    }
+
     private func startClip() {
         guard let request = controller.prepareClip() else { return }
+        let asked = ProcessInfo.processInfo.systemUptime
         let camera = StandInVideo(breaksItself: clipBreaksItself)
         camera.onStopped = { [weak self] in self?.clipStoppedByItself() }
         do {
             try camera.start(request, style: style)
         } catch {
+            Trace.note("clip: the camera could not start (\(error))")
             controller.clipFailed(request)
+            clipChanged()
             publish()
             return
         }
         self.camera = camera
         clipRequest = request
-        clipChangedAt = ProcessInfo.processInfo.systemUptime
         // The clip's time is the moment it was asked for: the same instant that is written inside the file.
         controller.clipStarted(request)
+        clipChanged()
         publish()
+        Trace.note("clip: started \(request.file) (the camera took \(Self.ms(ProcessInfo.processInfo.systemUptime - asked)) to start)")
     }
 
     /// Ends the clip that is recording, if there is one: finishes its file, then tells Core. This
@@ -178,17 +228,21 @@ final class SessionModel: ObservableObject, Identifiable {
             return
         }
         guard let request = clipRequest, let camera else { return }
+        Trace.note("clip: ending \(request.file) (\(reason.rawValue))")
         let ending = Task {
             do {
                 let length = try await camera.finish()
                 controller.clipEnded(request, by: reason, fileLengthMs: length, at: ended)
+                let said = length.map { String($0) + " ms long" } ?? "length not known"
+                Trace.note("clip: ended " + request.file + ", " + said)
             } catch {
                 controller.clipFailed(request)
+                Trace.note("clip: \(request.file) could not be finished (\(error))")
             }
             self.camera = nil
             self.clipRequest = nil
-            self.clipChangedAt = ProcessInfo.processInfo.systemUptime
             self.clipEnding = nil
+            self.clipChanged()
             self.publish()
         }
         clipEnding = ending
@@ -198,10 +252,11 @@ final class SessionModel: ObservableObject, Identifiable {
     /// The camera stopped without being asked. What it wrote has been finished off.
     private func clipStoppedByItself() {
         guard let request = clipRequest, clipEnding == nil else { return }
+        Trace.note("clip: \(request.file) stopped by itself")
         controller.clipFailed(request)
         camera = nil
         clipRequest = nil
-        clipChangedAt = ProcessInfo.processInfo.systemUptime
+        clipChanged()
         publish()
     }
 
@@ -210,6 +265,7 @@ final class SessionModel: ObservableObject, Identifiable {
     /// finish the file.
     private func appLeftTheFront() {
         guard clipRequest != nil else { return }
+        Trace.note("clip: the app left the front")
         let left = SystemClock().now()
         let granted = UIApplication.shared.beginBackgroundTask(withName: "Finishing a video clip")
         Task {
@@ -323,6 +379,12 @@ final class SessionModel: ObservableObject, Identifiable {
         if controller.isClipRecording {
             clipCounter = Wording.length(milliseconds: controller.clipElapsedMilliseconds ?? 0)
         }
+        #if targetEnvironment(simulator)
+        let onDisk = clipRequest.map { StandInVideo.holdsSomething($0.url) } ?? false
+        if onDisk != clipIsOnDisk {
+            clipIsOnDisk = onDisk
+        }
+        #endif
     }
 
     private func publish() {
@@ -346,6 +408,9 @@ final class SessionModel: ObservableObject, Identifiable {
         UIApplication.shared.isIdleTimerDisabled = controller.isClipRecording
         #if targetEnvironment(simulator)
         screenIsKeptAwake = UIApplication.shared.isIdleTimerDisabled
+        if clipRequest == nil {
+            clipIsOnDisk = false
+        }
         #endif
         participants = controller.manifest.participants.joined(separator: ", ")
         titleAsTyped = controller.manifest.title

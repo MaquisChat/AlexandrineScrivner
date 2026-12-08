@@ -12,6 +12,8 @@ struct CameraTile: View {
     /// False while nothing the microphone hears may go into the clip.
     let soundIsLive: Bool
     let size: CGSize
+    /// Whether the clip has anything on disk yet. Told to the automatic walkthrough only.
+    var isOnDisk = false
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -49,6 +51,7 @@ struct CameraTile: View {
         .shadow(color: Color.black.opacity(0.22), radius: 10, y: 6)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Stand-in camera view, recording \(counter)\(soundIsLive ? "" : ", no sound"). Drag to move.")
+        .accessibilityValue(isOnDisk ? "on disk" : "")
         .accessibilityIdentifier("camera-tile")
     }
 

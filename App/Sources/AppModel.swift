@@ -28,6 +28,7 @@ final class AppModel: ObservableObject {
     let exportsFile: URL
 
     init() {
+        Trace.begin()
         // The arguments the automatic walkthrough passes only mean anything in the simulator.
         // On a real phone nothing can make the app clear its sessions.
         #if targetEnvironment(simulator)
@@ -84,6 +85,7 @@ final class AppModel: ObservableObject {
                 folder, locationOn: true, clock: SystemClock(), audio: StandInAudio(),
                 location: StandInLocation(isOn: false), ids: RandomIdSource(),
                 audioLength: { StandInAudio.length(of: $0) }, clipLength: { StandInVideo.length(of: $0) }) else { continue }
+            Trace.note("put right at launch: a session that was cut off (\(repaired.notices.count) notices)")
             var note = "“\(repaired.manifest.displayTitle)” was still recording when the app was last closed. Everything saved up to then has been kept."
             for notice in repaired.notices {
                 if case .recovered(let dropped) = notice, !dropped.isEmpty {
@@ -199,9 +201,11 @@ final class AppModel: ObservableObject {
     }
 
     func closeSession() {
+        Trace.note("closing the session's screen")
         openSession?.leave()
         openSession = nil
         refresh()
+        Trace.note("the list is showing again (\(sessions.count) sessions)")
     }
 
     private var locationOnForNewSessions: Bool {

@@ -714,6 +714,15 @@ final class WalkthroughTests: XCTestCase {
         write("Before it closed.")
         press(button("video"), "video")
         XCTAssertTrue(clipHasRun(3), "the clip did not start")
+        // A camera keeps the first moments of a clip to itself before anything reaches the disk.
+        // The walk waits until something has, and a little longer, so that what is cut off is a
+        // clip with something in it.
+        XCTAssertTrue(eventually(within: 120) {
+                          let tile = self.element("camera-tile")
+                          return tile.exists && (tile.value as? String) == "on disk"
+                      },
+                      "two minutes into the clip the camera had still written nothing to disk")
+        Thread.sleep(forTimeInterval: 4)
         app.terminate()                                                          // swiped away mid-clip
         launch()
 
