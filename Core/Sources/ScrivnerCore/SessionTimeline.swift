@@ -351,18 +351,21 @@ public struct SessionTimeline: Sendable {
         guard !needsRecovery else { throw TimelineError.needsRecovery }
         guard !strokes.isEmpty else { throw TimelineError.emptyInk }
         let placement = place(at: moment)
-        manifest.items.append(.ink(placement, endAt: endAt, file: file, sha256: nil, data: data, dataSha256: nil, strokes: strokes))
+        manifest.items.append(.ink(placement, endAt: endAt.map { max($0, placement.at) }, file: file, sha256: nil,
+                                   data: data, dataSha256: nil, strokes: strokes))
         return placement.id
     }
 
     /// The strokes now in a block, and when the latest of them ended. The block keeps its time,
     /// its place on the audio, its files and its place on the page, whatever was added or erased.
+    /// Its two checksums go: its files have changed, and a checksum must never sit beside a file
+    /// that has.
     public mutating func setInk(id: String, strokes: [InkStroke], endAt: Instant?) throws {
         guard !needsRecovery else { throw TimelineError.needsRecovery }
         for index in manifest.items.indices {
-            if case .ink(let p, _, let file, let sha256, let data, let dataSha256, _) = manifest.items[index], p.id == id {
-                manifest.items[index] = .ink(p, endAt: endAt, file: file, sha256: sha256, data: data,
-                                             dataSha256: dataSha256, strokes: strokes)
+            if case .ink(let p, _, let file, _, let data, _, _) = manifest.items[index], p.id == id {
+                manifest.items[index] = .ink(p, endAt: endAt.map { max($0, p.at) }, file: file, sha256: nil, data: data,
+                                             dataSha256: nil, strokes: strokes)
                 return
             }
         }

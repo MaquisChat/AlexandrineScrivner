@@ -22,6 +22,11 @@ public enum SessionNotice: Equatable, Sendable {
     /// A video clip stopped because of a problem. What was recorded before that has been kept,
     /// but it may not play.
     case clipCutShort
+    /// The app was closed while handwriting was being saved. This many blocks had their list of
+    /// strokes brought back in line with their drawing.
+    case inkRepaired(Int)
+    /// Handwriting could not be written to the session's folder. It is tried again at the next stroke.
+    case inkNotSaved
 }
 
 /// What the recorder is doing, for the screen to show.
@@ -89,6 +94,19 @@ public final class SessionController {
         var finishAfter: Bool
     }
     private var clipInFlight: ClipInFlight?
+
+    /// The handwriting block being written or changed, from `prepareInk` or `reopenInk` until `closeInk`.
+    private struct InkInFlight {
+        let files: InkFiles
+        /// Its id on the page, once it has a stroke and is listed.
+        var itemId: String?
+        /// The session was finished when the block was opened. It is made complete again when the
+        /// block is closed, unless recording has started meanwhile.
+        var finishAfter: Bool
+    }
+    private var inkInFlight: InkInFlight?
+    /// The highest handwriting number ever handed out in this run, so a number is never used twice.
+    private var highestInkNumber = 0
 
     /// The app's setting was off when this session was opened, although the session itself last
     /// said location was on. The page gets its "Location off" line as soon as something is added
@@ -200,7 +218,8 @@ public final class SessionController {
     public static func open(_ folder: SessionFolder, locationOn: Bool, clock: any SessionClock,
                             audio: any AudioRecording, location: any LocationProviding, ids: any IdSource,
                             audioLength: (URL) -> Int?,
-                            clipLength: (URL) -> Int? = { _ in nil }) throws -> SessionController {
+                            clipLength: (URL) -> Int? = { _ in nil },
+                            inkStrokes: (URL) -> [InkFound]? = { _ in nil }) throws -> SessionController {
         guard FileManager.default.fileExists(atPath: folder.sessionJSON.path) else {
             throw SessionControllerError.notASession(folder.url.lastPathComponent)
         }
@@ -243,6 +262,16 @@ public final class SessionController {
             }
         } else if !repaired.dropped.isEmpty {
             notices.append(.filesMissing(repaired.dropped))
+        }
+
+        // Handwriting: a block's files are written before the session lists what they hold, so a
+        // session that was not finished may list strokes its drawing no longer has, or miss some.
+        // A finished session was closed properly and is not touched.
+        if !SessionCheck.isFinished(loaded) {
+            let mended = try bringInkIntoLine(&timeline, in: folder, reading: inkStrokes)
+            if mended > 0 {
+                notices.append(.inkRepaired(mended))
+            }
         }
 
         // Location: what the session itself last said, unless the app's setting has been turned off since.
@@ -300,6 +329,8 @@ public final class SessionController {
     /// Every request must be answered with exactly one `clipEnded` or `clipFailed`.
     public func prepareClip() -> ClipRequest? {
         guard clipInFlight == nil else { return nil }
+        // The page stays in the order things were made: the handwriting before the clip is closed first.
+        closeInk()
         let wasFinished = isFinished
         writeLocationOffLineIfOwed()
         let now = clock.now()
@@ -457,6 +488,7 @@ public final class SessionController {
     public func stop() {
         wantsToRecord = false
         interruptionReason = nil
+        closeInk()
         finishOpenNote()
         if isRecording {
             endSpan(by: .stop, detail: nil)
@@ -546,6 +578,8 @@ public final class SessionController {
     ///
     /// The camera writes HEIC; `fileExtension` is for a stand-in that can only write something else.
     public func preparePhoto(fileExtension: String = "heic") -> PhotoRequest {
+        // The page stays in the order things were made: the handwriting before the photo is closed first.
+        closeInk()
         writeLocationOffLineIfOwed()
         let now = clock.now()
         // Counting what is listed and what is already on disk; then never below a number handed out before.
@@ -583,6 +617,210 @@ public final class SessionController {
         guard photosInFlight.remove(request.file) != nil else { return }
         notices.append(.couldNotTakePhoto(reason))
         renameFolderIfNeeded()
+    }
+
+    // MARK: - Handwriting
+
+    /// The handwriting block being written or changed, once it has a stroke and is on the page.
+    public var openInkId: String? { inkInFlight?.itemId }
+
+    /// The two files of the block being written or changed. The app writes them, resolving each
+    /// path against `folder` at every write, and then calls `inkWritten`.
+    public var openInkFiles: InkFiles? { inkInFlight?.files }
+
+    /// Call when the owner begins a new handwriting block. Closes a block that is open, finishes
+    /// the note being typed, and hands out the block's two file names. Nothing is listed until
+    /// `inkWritten` reports a stroke. Ink carries no place, so this never writes a location line.
+    @discardableResult
+    public func prepareInk() -> InkFiles {
+        closeInk()
+        if writer.openNoteId != nil {
+            finishOpenNote()
+            save()
+        }
+        let wasFinished = isFinished
+        // Counting what is listed and what is already on disk; then never below a number handed out before.
+        let free = SessionStore.nextFile(.inkPicture, ext: "png", in: manifest, onDiskIn: folder)
+        let digits = free.dropFirst("ink/ink-".count).prefix { $0.isNumber }
+        let number = max(Int(digits) ?? 1, highestInkNumber + 1)
+        highestInkNumber = number
+        let name = String(number)
+        let stem = "ink/ink-" + String(repeating: "0", count: max(0, 4 - name.count)) + name
+        let files = InkFiles(picture: stem + ".png", data: stem + ".drawing")
+        ensureSubfolder(of: files.picture)
+        inkInFlight = InkInFlight(files: files, itemId: nil, finishAfter: wasFinished)
+        return files
+    }
+
+    /// Call when a closed block is to be changed. Closes any other block that is open and
+    /// finishes the note being typed. Nil, and nothing changes, for an id that is not a
+    /// handwriting block's. Reopening the block that is already open changes nothing.
+    public func reopenInk(id: String) -> InkFiles? {
+        if let open = inkInFlight, open.itemId == id { return open.files }
+        var found: InkFiles?
+        for item in manifest.items {
+            if case .ink(let placement, _, let file, _, let data, _, _) = item, placement.id == id {
+                found = InkFiles(picture: file, data: data)
+            }
+        }
+        guard let files = found else { return nil }
+        closeInk()
+        if writer.openNoteId != nil {
+            finishOpenNote()
+            save()
+        }
+        ensureSubfolder(of: files.picture)
+        inkInFlight = InkInFlight(files: files, itemId: id, finishAfter: isFinished)
+        return files
+    }
+
+    /// The open block's two files now hold exactly these strokes, in this order; `endedAt` is when
+    /// the latest of them ended. The files are written first, so the session never lists a stroke
+    /// its files do not have.
+    ///
+    /// The first report with a stroke puts the block on the page, at that stroke's time, and is
+    /// saved at once. So is any report in which a stroke has gone: the record of something erased
+    /// must not outlive the erasing. Added strokes are saved at most every two seconds.
+    public func inkWritten(_ marks: [InkMark], endedAt: Instant?) {
+        guard var ink = inkInFlight else { return }
+        let block = ink.itemId.flatMap { inkBlock(id: $0) }
+        if ink.itemId != nil, block == nil {
+            // Taken off the page by another route (its files went missing). Nothing to add to.
+            inkInFlight = nil
+            return
+        }
+        let listed = block?.strokes ?? []
+        var strokes: [InkStroke] = []
+        var kept = 0
+        var firstNew: Moment?
+        for mark in marks {
+            switch mark {
+            case .kept(let index):
+                guard listed.indices.contains(index) else { continue }
+                strokes.append(listed[index])
+                kept += 1
+            case .new(let began, let bounds):
+                strokes.append(timeline.stroke(at: began, bounds: bounds))
+                if firstNew.map({ began.wall < $0.wall }) ?? true { firstNew = began }
+            case .found(let at, let bounds):
+                strokes.append(InkStroke(at: at, spanId: nil, offsetMs: nil, bounds: bounds))
+            }
+        }
+        if let id = ink.itemId, let block {
+            // Nothing changed: the block's files are as they were, and so are its checksums.
+            guard strokes != listed || endedAt.map({ max($0, block.at) }) != block.endAt else { return }
+            attempt { try timeline.setInk(id: id, strokes: strokes, endAt: endedAt) }
+            needsSave = true
+            if kept < listed.count || clock.now().host - lastSaveHost >= Self.typingSaveInterval {
+                save()
+            }
+        } else {
+            // A block is listed by a stroke made now. Until there is one, there is nothing to list.
+            guard let began = firstNew else { return }
+            do {
+                ink.itemId = try timeline.addInk(file: ink.files.picture, data: ink.files.data, strokes: strokes,
+                                                 endAt: endedAt, at: began)
+                inkInFlight = ink
+            } catch {
+                notices.append(.couldNotSave(Self.plain(error)))
+            }
+            save()
+        }
+        if notices.last == .inkNotSaved {
+            notices.removeLast()
+        }
+    }
+
+    /// The app could not write the open block's files. Said once, until a write succeeds again.
+    public func inkCouldNotBeWritten() {
+        if notices.last != .inkNotSaved {
+            notices.append(.inkNotSaved)
+        }
+    }
+
+    /// The open block is closed: by Done, by choosing the keyboard, by a photo, a clip, Stop, or
+    /// leaving the session. The app writes the block's files and reports them before calling this.
+    ///
+    /// A block with no stroke left is taken off the page and its two files are deleted, so that
+    /// erased handwriting cannot be shared or imported. This is the one case in which the app
+    /// deletes a file of a session it is keeping. A session that was finished when the block was
+    /// opened is finished again, unless recording has started meanwhile.
+    public func closeInk() {
+        guard let ink = inkInFlight else { return }
+        inkInFlight = nil
+        let block = ink.itemId.flatMap { inkBlock(id: $0) }
+        if let block, !block.strokes.isEmpty {
+            if ink.finishAfter, !isRecording, !block.hasChecksums {
+                var sums: [String: String] = [:]
+                for path in [ink.files.picture, ink.files.data] {
+                    if let sum = try? SHA256Hex.ofFile(at: folder.url(forRelativePath: path)) {
+                        sums[path] = sum
+                    }
+                }
+                if sums.count == 2 {
+                    timeline.setChecksums(sums)
+                } else {
+                    notices.append(.inkNotSaved)
+                }
+            }
+        } else {
+            if let id = ink.itemId, block != nil {
+                attempt { try timeline.removeItem(id: id) }
+            }
+            Self.removeInkFiles(ink.files, in: folder)
+        }
+        save()
+    }
+
+    /// What the page lists for a handwriting block, or nil when there is no such block.
+    private func inkBlock(id: String) -> (at: Instant, endAt: Instant?, strokes: [InkStroke], hasChecksums: Bool)? {
+        for item in manifest.items {
+            if case .ink(let placement, let endAt, _, let sha256, _, let dataSha256, let strokes) = item, placement.id == id {
+                return (placement.at, endAt, strokes, sha256 != nil && dataSha256 != nil)
+            }
+        }
+        return nil
+    }
+
+    private static func removeInkFiles(_ files: InkFiles, in folder: SessionFolder) {
+        for path in [files.picture, files.data] {
+            let url = folder.url(forRelativePath: path)
+            if FileManager.default.fileExists(atPath: url.path) {
+                try? FileManager.default.removeItem(at: url)
+            }
+        }
+    }
+
+    /// Brings each block's list of strokes back in line with its drawing data, where `read` can
+    /// read the data. Strokes are paired by time: one the drawing no longer has goes; one only the
+    /// drawing has is added with its time and no place on the audio. A block whose drawing has no
+    /// stroke is taken off the page and its files deleted. Returns how many blocks were changed.
+    private static func bringInkIntoLine(_ timeline: inout SessionTimeline, in folder: SessionFolder,
+                                         reading read: (URL) -> [InkFound]?) throws -> Int {
+        var changed = 0
+        for item in timeline.manifest.items {
+            guard case .ink(let placement, let endAt, let file, _, let data, _, let listed) = item,
+                  Manifest.isTidyRelativePath(data), Manifest.isTidyRelativePath(file),
+                  let drawing = read(folder.url(forRelativePath: data)) else { continue }
+            let strokes: [InkStroke] = InkMatch.marks(drawing: drawing, listed: listed).compactMap { mark in
+                switch mark {
+                case .kept(let index): return listed[index]
+                case .found(let at, let bounds): return InkStroke(at: at, spanId: nil, offsetMs: nil, bounds: bounds)
+                case .new: return nil
+                }
+            }
+            if strokes.isEmpty {
+                try timeline.removeItem(id: placement.id)
+                removeInkFiles(InkFiles(picture: file, data: data), in: folder)
+                changed += 1
+            } else if strokes != listed {
+                // The block ended no earlier than its latest stroke began.
+                let latest = strokes.map(\.at).max() ?? placement.at
+                try timeline.setInk(id: placement.id, strokes: strokes, endAt: max(endAt ?? latest, latest))
+                changed += 1
+            }
+        }
+        return changed
     }
 
     // MARK: - Session details
@@ -721,8 +959,9 @@ public final class SessionController {
         }
         // The session is being added to: a checksum must never sit beside a file that may change.
         timeline.clearChecksums()
-        // And it is no longer to be made complete when a clip's answer comes in.
+        // And it is no longer to be made complete when a clip's answer comes in, or a block is closed.
         clipInFlight?.finishAfter = false
+        inkInFlight?.finishAfter = false
         attempt { _ = try timeline.startRecording(file: file, at: began ?? clock.now()) }
         interruptionReason = nil
         return true

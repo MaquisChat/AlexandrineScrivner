@@ -96,3 +96,75 @@ public struct PhotoRequest: Equatable, Sendable {
     /// The place to write inside the file, or nil for none.
     public let place: GeoPoint?
 }
+
+// MARK: - Handwriting
+
+/// The two files of one handwriting block, as paths inside the session folder. They are resolved
+/// against the session's folder at every write, because the folder can be renamed under an open block.
+public struct InkFiles: Equatable, Sendable {
+    /// The block as a picture, for example `ink/ink-0001.png`.
+    public let picture: String
+    /// The same strokes as drawing data, for example `ink/ink-0001.drawing`.
+    public let data: String
+
+    public init(picture: String, data: String) {
+        self.picture = picture
+        self.data = data
+    }
+}
+
+/// One stroke of a block, as the app reports it after writing the block's files.
+public enum InkMark: Equatable, Sendable {
+    /// A stroke the session already lists, by its place in the block's list of strokes.
+    case kept(Int)
+    /// A stroke made since. `began` is when it began: its `wall` is the stroke's own start time as
+    /// the drawing data keeps it, its `host` the steady clock when drawing began. `bounds` is its
+    /// box on the block's canvas.
+    case new(began: Moment, bounds: [Double])
+    /// A stroke that is in the drawing data but not in the session's list (the app was closed
+    /// between writing the two). It keeps its time and has no place on the audio.
+    case found(at: Instant, bounds: [Double])
+}
+
+/// A stroke as the drawing data describes it: when it began and its box on the block's canvas.
+public struct InkFound: Equatable, Sendable {
+    public let at: Instant
+    public let bounds: [Double]
+
+    public init(at: Instant, bounds: [Double]) {
+        self.at = at
+        self.bounds = bounds
+    }
+}
+
+/// Pairs the strokes in a block's drawing data with the strokes the session lists for it.
+///
+/// A stroke's time is kept in both places, so they are paired by time. This needs no table of its
+/// own that could be lost, and it still works after the app was closed between writing the two.
+public enum InkMatch {
+    /// Two times this close are the same stroke: the drawing data keeps a fraction of a
+    /// millisecond that the session does not.
+    public static let toleranceMs: Int64 = 2
+
+    /// One mark for each stroke of the drawing, in drawing order. `new` gives, for a stroke made in
+    /// this run (by its place in the drawing), the moment drawing began; its time is replaced by the
+    /// stroke's own.
+    public static func marks(drawing: [InkFound], listed: [InkStroke], new: (Int) -> Moment? = { _ in nil }) -> [InkMark] {
+        var used = Set<Int>()
+        return drawing.enumerated().map { index, stroke in
+            let match = listed.indices.first { candidate in
+                !used.contains(candidate)
+                    && abs(listed[candidate].at.millisecondsSince1970 - stroke.at.millisecondsSince1970) <= toleranceMs
+            }
+            if let match {
+                used.insert(match)
+                return .kept(match)
+            }
+            if let began = new(index) {
+                return .new(began: Moment(host: began.host, wall: stroke.at, utcOffset: began.utcOffset, timeZone: began.timeZone),
+                            bounds: stroke.bounds)
+            }
+            return .found(at: stroke.at, bounds: stroke.bounds)
+        }
+    }
+}
