@@ -261,10 +261,39 @@ simulator_was_not_ready() {
   grep -qE "failed to initialize for UI testing|Timed out waiting for AX loaded|Failed to launch the test runner|Lost connection to the test runner|Unable to boot the Simulator|Early unexpected exit" <<< "$part"
 }
 
+# Pictures of the simulator's screen are taken by this Mac whenever a walk asks for one, which it
+# does by leaving a request in this folder. Asking the test system for a picture instead can time
+# out on a slow Mac, and that ends the walk on the spot. A walk that gets no answer here asks the
+# test system as before.
+SHOT_REQUESTS="$(mktemp -d /tmp/scrivner-shots.XXXXXX)" || SHOT_REQUESTS=""
+export TEST_RUNNER_SCRIVNER_SHOT_REQUESTS="$SHOT_REQUESTS"
+# The same thing said a second way, for a test system that does not pass the first on. It is
+# taken away again once the walks are over, so that no later walk waits for a Mac that is not
+# listening.
+echo "$SHOT_REQUESTS" > /tmp/scrivner-shots-current
+take_pictures_when_asked() {
+  local request stem
+  [ -n "$SHOT_REQUESTS" ] || return 0
+  while sleep 0.3; do
+    for request in "$SHOT_REQUESTS"/*.request; do
+      [ -f "$request" ] || continue
+      stem="${request%.request}"
+      if xcrun simctl io "$SIMULATOR" screenshot --type=png "$stem.part" >/dev/null 2>&1 && [ -s "$stem.part" ]; then
+        mv "$stem.part" "$stem.png"
+      else
+        : > "$stem.failed"
+      fi
+      rm -f "$request"
+    done
+  done
+}
+
 echo "== walkthrough on $DEVICE${WALKS:+ (only: $WALKS)}" | tee -a "$LOG"
 rm -rf "$RESULT" "$SHOTS" "$SHOTS-raw" "$SHOTS-small" build/logs/hang-sample-*.txt
 watch_for_a_hang &
 watcher=$!
+take_pictures_when_asked &
+photographer=$!
 attempt=1
 seen="$(wc -l < "$LOG" | tr -d ' ')"
 run_walks test
@@ -286,8 +315,9 @@ while [ "$status" -ne 0 ] && [ "$attempt" -lt 3 ] && simulator_was_not_ready "$s
   run_walks test-without-building
   status=$?
 done
-kill "$watcher" 2>/dev/null
-wait "$watcher" 2>/dev/null
+kill "$watcher" "$photographer" 2>/dev/null
+wait "$watcher" "$photographer" 2>/dev/null
+rm -f /tmp/scrivner-shots-current
 
 # The pictures are kept whether or not every step passed: a failed step's picture says why.
 echo "== screenshots" | tee -a "$LOG"
@@ -323,6 +353,25 @@ print(count)
 PY
 )"
   fi
+fi
+# The pictures this Mac took for the walks are kept with the rest, under the names the walks gave
+# them ("007-pad-typed.png" is "pad-typed"). Those a walk asked for only to look at are left out.
+# A simulated iPad on its side is pictured as the screen itself lies, not as it is held.
+if [ -n "$SHOT_REQUESTS" ]; then
+  for picture in "$SHOT_REQUESTS"/*.png; do
+    [ -f "$picture" ] || continue
+    name="$(basename "$picture" .png)"
+    name="${name#*-}"
+    case "$name" in check-*) continue ;; esac
+    mkdir -p "$SHOTS"
+    target="$SHOTS/$name.png"
+    number=2
+    while [ -e "$target" ]; do
+      target="$SHOTS/$name-$number.png"
+      number=$((number + 1))
+    done
+    cp "$picture" "$target" && count=$(( ${count:-0} + 1 ))
+  done
 fi
 ls "$SHOTS" 2>/dev/null | tee -a "$LOG"
 

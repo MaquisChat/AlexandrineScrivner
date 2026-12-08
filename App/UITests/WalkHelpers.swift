@@ -17,15 +17,60 @@ class Walk: XCTestCase {
     // MARK: - Helpers
 
     func shot(_ name: String) {
+        // The Mac running the walk takes the picture when it has offered to. Asking XCTest for
+        // one can time out on a slow Mac, and that ends the walk on the spot.
+        if macPicture(name) != nil {
+            return
+        }
         let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
     }
 
+    /// The folder in which the Mac running the walk listens for requests for a picture of the
+    /// simulator's screen, when it does (tools/mac-walkthrough.sh).
+    private static let macPictures: URL? = {
+        // Told by the script through the environment, or failing that through a note it leaves.
+        let told = ProcessInfo.processInfo.environment["SCRIVNER_SHOT_REQUESTS"]
+            ?? (try? String(contentsOfFile: "/tmp/scrivner-shots-current", encoding: .utf8))
+        guard let path = told?.trimmingCharacters(in: .whitespacesAndNewlines), !path.isEmpty,
+              FileManager.default.fileExists(atPath: path) else { return nil }
+        return URL(fileURLWithPath: path, isDirectory: true)
+    }()
+    private static var picturesAsked = 0
+    /// True once a request has gone unanswered: nobody is listening, so nobody is asked again.
+    private static var macIsNotAnswering = false
+
+    /// Asks the Mac for a picture of the screen and waits for it. Nil when no Mac is listening,
+    /// or it could not take one in time.
+    func macPicture(_ name: String, within seconds: TimeInterval = 45) -> URL? {
+        guard let folder = Self.macPictures, !Self.macIsNotAnswering else { return nil }
+        Self.picturesAsked += 1
+        let stem = String(format: "%03d-", Self.picturesAsked) + name.replacingOccurrences(of: "/", with: "-")
+        let request = folder.appendingPathComponent(stem + ".request")
+        let picture = folder.appendingPathComponent(stem + ".png")
+        let failed = folder.appendingPathComponent(stem + ".failed")
+        guard FileManager.default.createFile(atPath: request.path, contents: Data()) else { return nil }
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline {
+            if FileManager.default.fileExists(atPath: picture.path) {
+                return picture
+            }
+            if FileManager.default.fileExists(atPath: failed.path) {
+                return nil
+            }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        try? FileManager.default.removeItem(at: request)
+        Self.macIsNotAnswering = true
+        return nil
+    }
+
     /// True when the whole screen is black, pixel for pixel: the cover must show nothing at all.
     func screenIsEntirelyBlack() -> Bool {
-        guard let picture = XCUIScreen.main.screenshot().image.cgImage else { return false }
+        let fromTheMac = macPicture("check-black").flatMap { UIImage(contentsOfFile: $0.path)?.cgImage }
+        guard let picture = fromTheMac ?? XCUIScreen.main.screenshot().image.cgImage else { return false }
         let width = 90, height = 195
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in

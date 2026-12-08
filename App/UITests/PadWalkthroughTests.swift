@@ -53,10 +53,16 @@ final class PadWalkthroughTests: Walk {
         XCTAssertTrue(button("tool-keyboard").waitForExistence(timeout: 60), "an iPad offers typing and writing")
         XCTAssertTrue(button("tool-keyboard").isSelected, "typing is the tool the first time")
 
-        // Enough notes that the page is longer than the screen.
-        for number in 1...12 {
-            write(String(format: "Line %02d", number))
-        }
+        // Enough notes that the page is longer than the screen. Typed in one go: Return ends a
+        // note and leaves the keyboard up, and a slow Mac takes half a minute over each
+        // separate request to type.
+        let field = element("note-field")
+        XCTAssertTrue(field.waitForExistence(timeout: 60))
+        field.tap()
+        dismissKeyboardTip()
+        field.typeText((1...12).map { String(format: "Line %02d\n", $0) }.joined())
+        XCTAssertTrue(note("Line 12").waitForExistence(timeout: 120), "the twelve notes did not reach the page")
+        XCTAssertTrue(note("Line 11").exists, "each line became a note of its own")
         shot("pad-typed")
 
         // The pen: the writing area takes the note field's place, and all of it is in view.
