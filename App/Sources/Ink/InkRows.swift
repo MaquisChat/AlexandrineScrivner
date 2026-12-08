@@ -44,35 +44,44 @@ struct InkPictureView: View {
     let height: Double
     /// Goes up whenever handwriting is written to disk, so that a block that was changed is read again.
     let version: Int
-    /// A few words laid over the corner: that the block is being changed.
+    /// A few words laid over the top left corner: that the block is being changed.
     var note: String?
 
     var body: some View {
-        Group {
-            if let image = InkPictureCache.image(for: url) {
-                Image(uiImage: image)
-                    .resizable()
-            } else {
-                Color.white
-                    .overlay(Image(systemName: "pencil.tip").foregroundStyle(Color.gray))
+        // A white card of the row's size, with the picture fitted whole inside it. While a block is
+        // being changed its row keeps the size it had, and the picture may already be another shape.
+        Color.white
+            .aspectRatio(CGSize(width: max(width, 1), height: max(height, 1)), contentMode: .fit)
+            .frame(maxWidth: CGFloat(width), alignment: .leading)
+            .overlay(alignment: .topLeading) {
+                if let image = InkPictureCache.image(for: url) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    Image(systemName: "pencil.tip")
+                        .foregroundStyle(Color.gray)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
-        }
-        .aspectRatio(CGSize(width: max(width, 1), height: max(height, 1)), contentMode: .fit)
-        .frame(maxWidth: CGFloat(width), alignment: .leading)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(note == nil ? Theme.rule : Theme.accent, lineWidth: note == nil ? 1 : 2))
-        .overlay(alignment: .topTrailing) {
-            if let note {
-                Text(note)
-                    .font(Theme.ui(11, .semibold))
-                    .foregroundStyle(Theme.onInk)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.accent)
-                    .clipShape(Capsule())
-                    .padding(6)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(note == nil ? Theme.rule : Theme.accent, lineWidth: note == nil ? 1 : 2))
+            // The words keep their own size and begin at the picture's left edge, so that on a
+            // small block they run out over the empty page to its right and are never squeezed.
+            .overlay(alignment: .topLeading) {
+                if let note {
+                    Text(note)
+                        .font(Theme.ui(11, .semibold))
+                        .foregroundStyle(Theme.onInk)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(Theme.accent)
+                        .clipShape(Capsule())
+                        .padding(6)
+                }
             }
-        }
     }
 }
 

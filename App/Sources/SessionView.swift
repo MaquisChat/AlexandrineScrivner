@@ -137,18 +137,21 @@ struct SessionView: View {
 
     @ViewBuilder
     private var page: some View {
-        Group {
+        // The iPad arrangement, where the screen is wide: the trial line across the top, the
+        // capture buttons down the left edge, and the page in whichever layout is chosen beside
+        // them. The layout stands in the same place in both arrangements, so going from one to
+        // the other (a window made narrow, or the sizes the system draws the app at while it is
+        // behind) does not make the page afresh: it stays where it was read to, the note field
+        // keeps the keyboard, and the writing area keeps what it has measured, so that it can
+        // tell a real change of width and close the block being written.
+        VStack(spacing: 0) {
             if wide {
-                // The iPad arrangement: the trial line across the top, the capture buttons down
-                // the left edge, and the page in whichever layout is chosen beside them.
-                VStack(spacing: 0) {
-                    TrialBanner()
-                    HStack(spacing: 0) {
-                        PadRail(session: session, actions: actions)
-                        chosenLayout
-                    }
+                TrialBanner()
+            }
+            HStack(spacing: 0) {
+                if wide {
+                    PadRail(session: session, actions: actions)
                 }
-            } else {
                 chosenLayout
             }
         }

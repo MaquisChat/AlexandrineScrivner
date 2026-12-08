@@ -53,6 +53,15 @@ final class InkModel: ObservableObject {
     /// The times of the strokes a block already had when it was opened to be changed. A stroke
     /// with one of these times was not made now, and gets no place on the audio from now.
     private var hadWhenOpened = Set<Int64>()
+    /// True from when the canvas says a tool has begun a stroke until it says the tool has ended.
+    /// Also made false whenever no stroke can be under way any more: a canvas made or taken away,
+    /// the block closed, another tool taken up.
+    private var strokeUnderWay = false
+    /// When a stroke last stopped being under way, on the device's running clock.
+    private var liftedAt: TimeInterval = -.infinity
+    /// True when the area became full while the next stroke was already under way: the block is
+    /// closed once that stroke has been lifted, not under it.
+    private var closeWhenLifted = false
 
     init(controller: SessionController, sessionChanged: @escaping () -> Void) {
         self.controller = controller
@@ -84,8 +93,19 @@ final class InkModel: ObservableObject {
         if !new.draws {
             close()
         }
+        // Whatever the tool put down was doing, it is not doing it now.
+        stroke(underWay: false)
         tool = new
         UserDefaults.standard.set(new.rawValue, forKey: "tool")
+    }
+
+    /// The canvas says a tool has begun a stroke (true) or has ended it (false). False is also
+    /// said for a canvas that has just been made or is being taken away.
+    func stroke(underWay: Bool) {
+        if strokeUnderWay, !underWay {
+            liftedAt = ProcessInfo.processInfo.systemUptime
+        }
+        strokeUnderWay = underWay
     }
 
     /// The canvas says the drawing has changed.
@@ -113,7 +133,13 @@ final class InkModel: ObservableObject {
         }
         // A new block that has reached its greatest height is closed, and a fresh area stands in
         // its place for what comes next. A block being changed stays open until the owner is done.
-        if changingId == nil, InkArea.isFull(height: height, inkBottom: inkBottom) {
+        // The canvas says a stroke is there a little after the hand lifts, and by then the next
+        // stroke may be under way. The area is not emptied under that stroke: the block is closed
+        // once it has been lifted, and it goes into this block. This is worked out afresh every
+        // time, so erasing enough to make room takes the closing back.
+        let full = changingId == nil && InkArea.isFull(height: height, inkBottom: inkBottom)
+        closeWhenLifted = full && strokeUnderWay
+        if full, !strokeUnderWay {
             Trace.note("ink: the area is full, so the block is closed")
             close()
         }
@@ -121,6 +147,14 @@ final class InkModel: ObservableObject {
 
     /// Once a second, from the session's own timer.
     func tick() {
+        // A full area that was waiting for a stroke to be lifted is closed here if the canvas has
+        // said nothing more for a second after the lift. (It usually does say more, the lifted
+        // stroke itself, and the block is then closed above with that stroke in it.)
+        if closeWhenLifted, !strokeUnderWay, ProcessInfo.processInfo.systemUptime - liftedAt >= 1 {
+            Trace.note("ink: the area is full and the hand has lifted, so the block is closed")
+            close()
+            return
+        }
         if needsWriting, ProcessInfo.processInfo.systemUptime - lastWrite >= 2 {
             write()
         }
@@ -144,6 +178,9 @@ final class InkModel: ObservableObject {
         matchedOnDisk = nil
         hadWhenOpened = []
         needsWriting = false
+        // The canvas is emptied: whatever was under way on it is not part of what comes next.
+        closeWhenLifted = false
+        stroke(underWay: false)
         changingId = nil
         ownWidth = 0
         sessionChanged()
