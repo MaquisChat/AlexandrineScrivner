@@ -106,8 +106,12 @@ final class PadWalkthroughTests: Walk {
         if middle.exists && middle.isHittable {
             let from = middle.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
-            XCTAssertTrue(eventually(within: 15) { last.exists && last.frame.minY > before.minY + 40 },
-                          "a finger on a note still scrolls the page")
+            // Read from the writing area as well: a line of the page that has gone out of view
+            // may no longer be there to be asked.
+            XCTAssertTrue(eventually(within: 15) {
+                              (area.exists && area.frame.minY > areaBefore.minY + 40)
+                                  || (last.exists && last.frame.minY > before.minY + 40)
+                          }, "a finger on a note still scrolls the page")
             XCTAssertFalse(button("save-note").exists, "and does not open the note")
         } else {
             XCTFail("the note above the last was not on screen to be dragged")

@@ -57,11 +57,12 @@ final class InkModel: ObservableObject {
     init(controller: SessionController, sessionChanged: @escaping () -> Void) {
         self.controller = controller
         self.sessionChanged = sessionChanged
-        offersHandwriting = UIDevice.current.userInterfaceIdiom == .pad
+        let offers = UIDevice.current.userInterfaceIdiom == .pad
+        offersHandwriting = offers
         let remembered = UserDefaults.standard.string(forKey: "tool").flatMap(WritingTool.init(rawValue:))
         // A session opens with the tool last used here; one that was left on the eraser opens with the pen.
         let opening = remembered == .eraser ? WritingTool.pen : (remembered ?? .keyboard)
-        tool = offersHandwriting ? opening : .keyboard
+        tool = offers ? opening : .keyboard
     }
 
     /// What the writing area says to the walkthrough and to VoiceOver.

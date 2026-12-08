@@ -169,6 +169,8 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     func resume() {
+        // Handwriting begun during the pause is on the page above "Resumed", not below it.
+        ink.flush()
         controller.resume()
         publish()
     }
@@ -378,6 +380,7 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     func setLocation(on: Bool) {
+        ink.flush()
         controller.setLocation(on: on)
         publish()
     }
