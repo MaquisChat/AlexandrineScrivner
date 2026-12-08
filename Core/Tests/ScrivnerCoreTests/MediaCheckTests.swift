@@ -105,6 +105,30 @@ final class MediaCheckTests: XCTestCase {
         let otherZone = try check { $0[self.clipFile]?.creationDate = ExifDate("2026:11:23 04:57:30+00:00") }
         XCTAssertEqual(only(otherZone, .problem, clipFile), "says its offset from UTC is +00:00 but session.json says +05:45")
     }
+    func testAClipCalledSilentMustHaveNoSoundTrack() throws {
+        // A clip made while paused: session.json says it has no sound, so the file must have none.
+        var t = SessionTimeline(title: "Check", participants: [], researcher: nil,
+                                device: DeviceInfo(model: "iPhone18,1", os: "iOS 27.1", app: "0.1.0"),
+                                startLocation: nil, at: moment(0), ids: SeededIdSource(seed: 3))
+        let clip = try t.startClip(file: clipFile, gps: nil, at: moment(20))
+        try t.endClip(id: clip, by: .user, at: moment(30))
+        var file = try XCTUnwrap(agreeing()[clipFile])
+        file.hasSound = true
+        XCTAssertEqual(MediaCheck.findings(for: t.manifest, facts: [clipFile: file]),
+                       [CheckFinding(.problem, clipFile, "has a sound track although session.json says it has no sound")])
+        file.hasSound = false
+        XCTAssertEqual(MediaCheck.findings(for: t.manifest, facts: [clipFile: file]), [])
+        file.hasSound = nil
+        XCTAssertEqual(MediaCheck.findings(for: t.manifest, facts: [clipFile: file]), [])
+    }
+    func testAClipWithSoundButNoSoundTrackIsAWarning() throws {
+        var facts = agreeing()
+        facts[clipFile]?.hasSound = false                    // the clip in manifest() was made while recording
+        XCTAssertEqual(MediaCheck.findings(for: try manifest(), facts: facts),
+                       [CheckFinding(.warning, clipFile, "has no sound track although session.json says it has sound")])
+        facts[clipFile]?.hasSound = true
+        XCTAssertEqual(MediaCheck.findings(for: try manifest(), facts: facts), [])
+    }
     func testClipDurationDiffers() throws {
         let f = try check { $0[self.clipFile]?.durationMs = 8_000 }
         XCTAssertEqual(only(f, .warning, clipFile), "is 0:08 long but session.json says 0:10")

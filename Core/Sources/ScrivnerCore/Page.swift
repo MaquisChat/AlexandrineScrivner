@@ -18,12 +18,20 @@ public struct PageRow: Equatable, Sendable, Identifiable {
     public let content: Content
     /// False when it was made while nothing was recording.
     public let isOnAudio: Bool
+    /// For a line the app wrote itself, which kind it is; nil for everything else. A screen uses
+    /// it to tell lines about the recording from lines about location or a clip.
+    public let markerType: MarkerType?
+    /// True only for a video clip that has not ended.
+    public let isStillRecording: Bool
 
-    public init(id: String, time: String, content: Content, isOnAudio: Bool) {
+    public init(id: String, time: String, content: Content, isOnAudio: Bool,
+                markerType: MarkerType? = nil, isStillRecording: Bool = false) {
         self.id = id
         self.time = time
         self.content = content
         self.isOnAudio = isOnAudio
+        self.markerType = markerType
+        self.isStillRecording = isStillRecording
     }
 }
 
@@ -37,9 +45,12 @@ public struct Page: Equatable, Sendable {
         rows = manifest.items.map { item in
             let placement = item.placement
             let content: PageRow.Content
+            var markerType: MarkerType?
+            var isStillRecording = false
             switch item {
             case .marker(_, let type, let detail):
                 content = .marker(Self.markerLine(type, detail, placement.utcOffset))
+                markerType = type
             case .text(_, let text, let modifiedAt):
                 content = .text(text, edited: modifiedAt != nil)
             case .photo(_, let file, _, _):
@@ -47,11 +58,13 @@ public struct Page: Equatable, Sendable {
             case .video(_, let durationMs, let endedBy, let sound, let file, _, _):
                 content = .video(file: file, length: durationMs.map(Wording.length(milliseconds:)),
                                  note: Self.clipNote(endedBy: endedBy, sound: sound))
+                isStillRecording = endedBy == nil
             case .ink(_, _, let file, _, _, _, _):
                 content = .ink(file: file)
             }
             return PageRow(id: placement.id, time: Wording.clock(placement.at, offset: placement.utcOffset, style: style),
-                           content: content, isOnAudio: placement.spanId != nil)
+                           content: content, isOnAudio: placement.spanId != nil,
+                           markerType: markerType, isStillRecording: isStillRecording)
         }
     }
 
@@ -61,7 +74,7 @@ public struct Page: Equatable, Sendable {
         switch type {
         case .recordingStarted, .paused, .resumed, .stopped, .interrupted:
             return "\(words) · local time, \(Wording.zone(offset))"
-        case .locationOff, .locationOn:
+        case .locationOff, .locationOn, .clipEnded:
             return words
         }
     }

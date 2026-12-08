@@ -41,8 +41,7 @@ public struct SessionSummary: Equatable, Sendable, Identifiable {
                 case .marker, .text, .ink: break
                 }
             }
-            let finished = !manifest.spans.contains { $0.endedBy == nil }
-                && !SessionCheck.listedFiles(in: manifest).contains { $0.sha256 == nil }
+            let finished = SessionCheck.isFinished(manifest)
             sessions.append(SessionSummary(
                 id: manifest.id, folder: folder, title: manifest.displayTitle, startedAt: manifest.createdAt,
                 utcOffset: manifest.utcOffset,

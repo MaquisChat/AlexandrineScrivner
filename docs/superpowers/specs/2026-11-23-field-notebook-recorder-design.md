@@ -106,7 +106,7 @@ The page is a single column of **blocks** in the order they were made:
 | Ink (iPad) | writing or drawing with a stylus or a finger | when its first stroke began; every stroke also keeps its own time |
 | Photo | the Photo button | the moment of capture |
 | Video clip | the Video button, then Stop clip | when the clip started; its length is kept |
-| Marker | the app | recording started, paused, resumed, stopped, or interrupted, with the reason; location switched off or on |
+| Marker | the app | recording started, paused, resumed, stopped, or interrupted, with the reason; location switched off or on; a clip ended without being asked, with the reason |
 
 Editing an older text block later does not move it; the block keeps its original time and also records when it was last changed.
 

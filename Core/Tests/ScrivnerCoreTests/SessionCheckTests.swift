@@ -154,6 +154,14 @@ final class SessionCheckTests: XCTestCase {
         _ = try SessionStore.finalize(live.manifest, in: folder)
         XCTAssertEqual(findings(folder), [])
     }
+    func testAnOpenClipMakesASessionUnfinished() throws {
+        // Every file has its checksum and no span is open, but one clip was never closed.
+        let folder = try example()
+        try editSessionJSON(folder) { $0.replacingOccurrences(of: "      \"durationMs\": 48000,\n      \"endedBy\": \"user\",\n", with: "") }
+        let result = SessionCheck.folder(folder)
+        XCTAssertFalse(result.isFinished)
+        XCTAssertEqual(result.findings.filter { $0.severity == .problem }, [CheckFinding(.problem, "session.json", SessionCheck.unfinishedMessage)])
+    }
     func testInconsistentManifestIsReportedWithItsPlace() throws {
         let folder = try example()
         // The first note is moved past the end of its 9:11 span.

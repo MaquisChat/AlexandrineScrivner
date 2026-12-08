@@ -70,6 +70,9 @@ public enum MarkerType: String, Sendable, CaseIterable {
     case interrupted
     case locationOff = "location-off"
     case locationOn = "location-on"
+    /// A video clip ended without the owner asking, or could not be saved. `detail` says which:
+    /// `background`, `lock`, `interruption` or `not-saved`. It says nothing about the audio.
+    case clipEnded = "clip-ended"
 }
 
 /// Why a video clip ended.
@@ -120,6 +123,15 @@ extension Manifest {
     /// The title to show. A session the owner has not named shows its local date and start time,
     /// `2026-11-23 10:42`; the title kept in the file stays empty, so the folder's name does not
     /// say the date twice.
+    /// True when a video clip on the page has not ended: it is still being recorded, or the app
+    /// was cut off while it was.
+    public var hasOpenClip: Bool {
+        items.contains { item in
+            if case .video(_, _, let endedBy, _, _, _, _) = item { return endedBy == nil }
+            return false
+        }
+    }
+
     public var displayTitle: String {
         guard title.isEmpty else { return title }
         let clock = LocalClock(createdAt, offset: utcOffset)

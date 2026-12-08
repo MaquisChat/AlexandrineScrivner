@@ -77,4 +77,13 @@ final class ManifestProblemsTests: XCTestCase {
     func testFinishedNeedsClosedSpansAndHashes() {
         XCTAssertEqual(paths(base(), finished: true), ["spans[0].endedBy", "spans[0].sha256"])
     }
+    func testAFinishedSessionHasNoClipStillRecording() {
+        var m = SchemaSamplesTests.allKinds()
+        XCTAssertEqual(paths(m, finished: true), [])
+        guard case .video(let placement, let durationMs, _, let sound, let file, let sha256, let gps) = m.items[3] else { return XCTFail("items[3] is the first clip") }
+        m.items[3] = .video(placement, durationMs: durationMs, endedBy: nil, sound: sound, file: file, sha256: sha256, gps: gps)
+        XCTAssertEqual(m.problems(finished: true), [ManifestProblem(path: "items[3].endedBy", message: "is missing: a finished session has no clip still recording")])
+        XCTAssertEqual(paths(m, finished: false), [])
+        XCTAssertTrue(m.hasOpenClip); XCTAssertFalse(SchemaSamplesTests.allKinds().hasOpenClip)
+    }
 }

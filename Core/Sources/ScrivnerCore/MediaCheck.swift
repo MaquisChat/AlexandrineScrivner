@@ -63,12 +63,21 @@ public enum MediaCheck {
                 if file.lens == nil {
                     found.append(CheckFinding(.warning, path, "does not name the lens"))
                 }
-            case .video(let placement, let durationMs, _, _, let path, _, let gps):
+            case .video(let placement, let durationMs, _, let sound, let path, _, let gps):
                 guard Manifest.isTidyRelativePath(path), let file = readable(path, facts, &found) else { continue }
                 common(path, file)
                 created(path, file, at: placement.at, offset: placement.utcOffset, &found)
                 location(path, file, expected: gps, &found)
                 duration(path, file, expected: durationMs, &found)
+                // A clip the page calls silent was made while recording was paused: sound in it is
+                // sound the owner believed was not being recorded.
+                if let hasSound = file.hasSound {
+                    if !sound && hasSound {
+                        found.append(CheckFinding(.problem, path, "has a sound track although session.json says it has no sound"))
+                    } else if sound && !hasSound {
+                        found.append(CheckFinding(.warning, path, "has no sound track although session.json says it has sound"))
+                    }
+                }
             case .marker, .text, .ink:
                 break   // Spec 6.3 asks nothing of handwriting files.
             }

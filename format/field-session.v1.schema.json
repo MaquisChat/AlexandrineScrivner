@@ -119,19 +119,19 @@
       "additionalProperties": false,
       "required": ["id", "kind", "type", "at", "utcOffset"],
       "dependentRequired": { "spanId": ["offsetMs"], "offsetMs": ["spanId"] },
-      "description": "A note the app makes itself about recording or location.",
+      "description": "A note the app makes itself about recording, location, or a video clip that ended without being asked.",
       "properties": {
         "id": { "$ref": "#/$defs/id", "description": "The item's own id." },
         "kind": { "const": "marker", "description": "What kind of item this is." },
         "type": {
-          "enum": ["recording-started", "paused", "resumed", "stopped", "interrupted", "location-off", "location-on"],
+          "enum": ["recording-started", "paused", "resumed", "stopped", "interrupted", "location-off", "location-on", "clip-ended"],
           "description": "What happened."
         },
         "at": { "$ref": "#/$defs/instant", "description": "The instant it happened." },
         "utcOffset": { "$ref": "#/$defs/utcOffset", "description": "The device's offset from UTC at that instant." },
         "spanId": { "$ref": "#/$defs/id", "description": "The recording span it falls on. Absent when nothing was recording." },
         "offsetMs": { "$ref": "#/$defs/milliseconds", "description": "How far into that span's audio it falls, measured on the audio's own clock. Never past the end of the audio: something made in the last moments of a recording whose tail was lost sits at the end." },
-        "detail": { "type": "string", "description": "The reason, for an interruption." }
+        "detail": { "type": "string", "description": "The reason, for an interruption. For clip-ended, why the clip ended: background, lock or interruption, or not-saved for a clip that could not be kept." }
       }
     },
     "text": {

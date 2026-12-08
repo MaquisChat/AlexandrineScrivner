@@ -40,6 +40,14 @@ final class MediaFactsTests: XCTestCase {
         XCTAssertEqual(photo.lens, "iPhone 17 Pro back camera 6.765mm f/1.78")
         XCTAssertNil(photo.error); XCTAssertNil(photo.contentIdentifier)
     }
+    func testSoundTrack() throws {
+        // ExifTool names a sound track by its format, under the track it is in.
+        let facts = try ExifToolOutput.parse(#"[{"SourceFile":"with.mov","Track2:AudioFormat":"mp4a"},{"SourceFile":"without.mov","Track1:HandlerType":"vide"},{"SourceFile":"broken.mov","ExifTool:Error":"File format error"}]"#)
+        XCTAssertEqual(facts["with.mov"]?.hasSound, true)
+        XCTAssertEqual(facts["without.mov"]?.hasSound, false)
+        XCTAssertNil(try XCTUnwrap(facts["broken.mov"]).hasSound)
+        XCTAssertTrue(ExifToolOutput.arguments.contains("-AudioFormat"))
+    }
     func testPhotoWithoutSubSecondsOrOffset() throws {
         let facts = try ExifToolOutput.parse(#"[{"SourceFile":"p.heic","ExifIFD:DateTimeOriginal":"2026:11:23 10:45:15"}]"#)
         XCTAssertEqual(facts["p.heic"]?.original?.local.iso, "2026-11-23T10:45:15.000Z")

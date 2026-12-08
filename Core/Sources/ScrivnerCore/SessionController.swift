@@ -77,10 +77,10 @@ public final class SessionController {
     public var manifest: Manifest { timeline.manifest }
     public var isRecording: Bool { timeline.isRecording }
 
-    /// No span is open and every file has its checksum: the session can be shared as it stands.
+    /// No span is open, no clip is still recording and every file has its checksum: the session
+    /// can be shared as it stands.
     public var isFinished: Bool {
-        !manifest.spans.contains { $0.endedBy == nil }
-            && !SessionCheck.listedFiles(in: manifest).contains { $0.sha256 == nil }
+        SessionCheck.isFinished(manifest)
     }
 
     public var recorderState: RecorderState {
@@ -438,7 +438,7 @@ public final class SessionController {
     /// The latest thing the page says about recording.
     private var lastRecordingMarker: MarkerType? {
         for item in manifest.items.reversed() {
-            if case .marker(_, let type, _) = item, type != .locationOff, type != .locationOn {
+            if case .marker(_, let type, _) = item, type != .locationOff, type != .locationOn, type != .clipEnded {
                 return type
             }
         }

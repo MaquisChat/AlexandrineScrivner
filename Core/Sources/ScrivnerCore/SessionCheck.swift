@@ -49,10 +49,9 @@ public enum SessionCheck {
             return unread("could not be read: \(error)")
         }
 
-        // 3. Finished means no open span and a checksum for every file. An unfinished session gets
-        //    one plain finding, not one for every missing checksum.
+        // 3. An unfinished session gets one plain finding, not one for every missing checksum.
         let listed = listedFiles(in: manifest)
-        let isFinished = !manifest.spans.contains { $0.endedBy == nil } && !listed.contains { $0.sha256 == nil }
+        let isFinished = Self.isFinished(manifest)
         if !isFinished {
             found.append(CheckFinding(.problem, "session.json", unfinishedMessage))
         }
@@ -154,6 +153,13 @@ public enum SessionCheck {
     }
 
     /// Every file the manifest lists, with the checksum it gives for it.
+    /// The one definition of a finished session: no span is open, no video clip is still
+    /// recording, and every listed file has its checksum.
+    public static func isFinished(_ manifest: Manifest) -> Bool {
+        !manifest.spans.contains { $0.endedBy == nil } && !manifest.hasOpenClip
+            && !listedFiles(in: manifest).contains { $0.sha256 == nil }
+    }
+
     static func listedFiles(in manifest: Manifest) -> [(path: String, sha256: String?)] {
         var files: [(path: String, sha256: String?)] = manifest.spans.map { ($0.file, $0.sha256) }
         for item in manifest.items {

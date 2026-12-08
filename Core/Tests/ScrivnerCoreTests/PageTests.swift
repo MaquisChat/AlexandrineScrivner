@@ -33,7 +33,10 @@ final class PageTests: XCTestCase {
     }
     func testMarkerWording() {
         XCTAssertEqual(MarkerType.allCases.map { Wording.marker($0, detail: nil) },
-                       ["Recording started", "Paused", "Resumed", "Stopped", "Interrupted", "Location off", "Location on"])
+                       ["Recording started", "Paused", "Resumed", "Stopped", "Interrupted", "Location off", "Location on", "Video clip ended"])
+        XCTAssertEqual(["background", "lock", "interruption", "not-saved", "something else"].map { Wording.marker(.clipEnded, detail: $0) },
+                       ["Video clip ended: the app left the screen", "Video clip ended: the phone locked",
+                        "Video clip ended: an interruption", "Video clip not saved", "Video clip ended"])
         XCTAssertEqual(Wording.marker(.interrupted, detail: "phone call"), "Interrupted (phone call)")
         XCTAssertEqual(Wording.marker(.interrupted, detail: "crash-recovered"), "Interrupted (the app was closed unexpectedly)")
     }
@@ -92,6 +95,23 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(rows[1].content, .video(file: "video/clip-0001.mov", length: "0:10", note: "no sound, ended when the phone locked"))
         XCTAssertEqual(rows[3].content, .video(file: "video/clip-0002.mov", length: "0:05", note: "ended when the app left the screen"))
         XCTAssertEqual(rows[4].content, .video(file: "video/clip-0003.mov", length: nil, note: "still recording"))
+    }
+    func testAClipEndedLineIsNotAboutRecording() throws {
+        func moment(_ seconds: Double) -> Moment {
+            Moment(host: 9 + seconds, wall: at("2026-11-23T04:57:10.120Z").adding(milliseconds: Int64(seconds * 1000)), utcOffset: kathmandu, timeZone: "Asia/Kathmandu")
+        }
+        var t = SessionTimeline(title: "T", participants: [], researcher: nil, device: DeviceInfo(model: "m", os: "o", app: "a"),
+                                startLocation: nil, at: moment(0), ids: SeededIdSource(seed: 4))
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let left = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(10))
+        try t.endClip(id: left, by: .background, at: moment(15))
+        try t.addMarker(.clipEnded, detail: "background", at: moment(15))
+        try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(20))
+        let rows = Page(t.manifest, style: .twentyFourHour).rows
+        XCTAssertEqual(rows.map(\.markerType), [.recordingStarted, nil, .clipEnded, nil])
+        XCTAssertEqual(rows[2].content, .marker("Video clip ended: the app left the screen"))   // no "· local time": it is not about recording
+        XCTAssertEqual(rows.map(\.isStillRecording), [false, false, false, true])
+        XCTAssertTrue(NotesMarkdown.render(t.manifest).contains("*Video clip ended: the app left the screen*"))
     }
     func testNotesUseTheSameWords() throws {
         // notes.md for the worked example is unchanged by sharing its wording with the page.

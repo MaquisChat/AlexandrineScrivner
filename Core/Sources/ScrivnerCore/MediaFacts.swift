@@ -20,6 +20,8 @@ public struct MediaFacts: Equatable, Sendable {
     public var model: String?
     public var lens: String?
     public var durationMs: Int?
+    /// Whether the file has a sound track. Nil when that was not asked or the file could not be read.
+    public var hasSound: Bool?
     /// Apple's Live Photo identifier. A session's files must not have one.
     public var contentIdentifier: String?
     /// Set when ExifTool could not read the file.
@@ -38,7 +40,8 @@ public enum ExifToolOutput {
     ///
     /// `-n` gives plain numbers, `-G1` names each tag's group, and `QuickTimeUTC` makes ExifTool treat
     /// QuickTime times as UTC, which is how the files are written. `-a` with the four location tags
-    /// asked for without a group lists a place wherever in the file it is kept.
+    /// asked for without a group lists a place wherever in the file it is kept. `AudioFormat`, also
+    /// without a group, is reported for whichever track of a file holds sound.
     public static let arguments: [String] = [
         "-json", "-n", "-G1", "-api", "QuickTimeUTC=1", "-a",
         "-GPSLatitude", "-GPSLongitude", "-GPSCoordinates", "-GPSPosition",
@@ -48,7 +51,7 @@ public enum ExifToolOutput {
         "-IFD0:Make", "-IFD0:Model", "-ExifIFD:LensModel",
         "-QuickTime:CreateDate", "-QuickTime:Duration",
         "-Keys:CreationDate", "-Keys:GPSCoordinates", "-Keys:Make", "-Keys:Model",
-        "-ContentIdentifier", "-ExifTool:Error",
+        "-ContentIdentifier", "-AudioFormat", "-ExifTool:Error",
     ]
 
     /// Keyed by `SourceFile` exactly as ExifTool printed it.
@@ -124,6 +127,8 @@ public enum ExifToolOutput {
 
         facts.contentIdentifier = pairs.first { $0.key.hasSuffix(":ContentIdentifier") }.flatMap { text($0.value) }
         facts.error = text(entry["ExifTool:Error"])
+        // A sound track shows as "<its track>:AudioFormat". A file that could not be read says nothing either way.
+        facts.hasSound = facts.error == nil ? pairs.contains { $0.key.hasSuffix(":AudioFormat") } : nil
         return facts
     }
 

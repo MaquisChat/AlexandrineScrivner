@@ -129,8 +129,11 @@ extension Manifest {
             case .photo(_, _, let sha256, let gps):
                 checkHash(sha256, base + ".sha256", required: finished)
                 checkPoint(gps, base + ".gps")
-            case .video(_, let durationMs, _, _, _, let sha256, let gps):
+            case .video(_, let durationMs, let endedBy, _, _, let sha256, let gps):
                 if let durationMs, durationMs < 0 { found.add(base + ".durationMs", "must not be negative") }
+                if finished, endedBy == nil {
+                    found.add(base + ".endedBy", "is missing: a finished session has no clip still recording")
+                }
                 checkHash(sha256, base + ".sha256", required: finished)
                 checkPoint(gps, base + ".gps")
             case .ink(_, _, _, let sha256, _, let dataSha256, let strokes):

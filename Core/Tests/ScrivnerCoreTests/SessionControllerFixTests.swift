@@ -314,6 +314,18 @@ final class SessionControllerFixTests: XCTestCase {
         let c = try start(title: "  Market\nvisit \t two ")
         XCTAssertEqual(c.manifest.title, "Market visit two")
     }
+    func testAClipEndedLineDoesNotChangeTheRecorderState() throws {
+        // A line saying a clip ended is not about the recording: after it, a stopped session is still stopped.
+        let c = try start()
+        clock.advance(5); c.stop()
+        var timeline = SessionTimeline(resuming: try SessionStore.load(c.folder), ids: SeededIdSource(seed: 43))
+        clock.advance(5); try timeline.addMarker(.clipEnded, detail: "background", at: clock.now())
+        try SessionStore.save(timeline.manifest, to: c.folder)
+        let again = try reopen(c.folder)
+        XCTAssertEqual(again.recorderState, .stopped)
+        clock.advance(5); again.stop()
+        XCTAssertEqual(markers(again).filter { $0 == "Stopped" }.count, 1)
+    }
     func testNoticesAreSentencesNotErrorDumps() throws {
         audio.failNextStart = true
         let c = try start()

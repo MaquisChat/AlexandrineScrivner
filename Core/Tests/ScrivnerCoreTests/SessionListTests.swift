@@ -50,6 +50,16 @@ final class SessionListTests: XCTestCase {
         XCTAssertEqual(list.sessions[2].startedAt, first.manifest.createdAt)
         XCTAssertEqual(SessionSummary.list(in: root.appendingPathComponent("nowhere"), exports: ExportRecord()).sessions, [])
     }
+    func testASessionWithAnOpenClipIsNotFinished() throws {
+        let folder = try ExampleSession.write(in: root)
+        XCTAssertEqual(SessionSummary.list(in: root, exports: ExportRecord()).sessions.map(\.isFinished), [true])
+        XCTAssertEqual(SessionSummary.list(in: root, exports: ExportRecord()).sessions.map(\.clipCount), [2])
+        let text = try String(contentsOf: folder.sessionJSON, encoding: .utf8)
+        let open = text.replacingOccurrences(of: "      \"durationMs\": 48000,\n      \"endedBy\": \"user\",\n", with: "")
+        XCTAssertNotEqual(open, text)
+        try Data(open.utf8).write(to: folder.sessionJSON)
+        XCTAssertEqual(SessionSummary.list(in: root, exports: ExportRecord()).sessions.map(\.isFinished), [false])
+    }
     func testAnUntitledSessionIsListedByItsDateAndTime() throws {
         _ = try start("", seed: 4)
         XCTAssertEqual(SessionSummary.list(in: root, exports: ExportRecord()).sessions.map(\.title), ["2026-11-23 10:42"])

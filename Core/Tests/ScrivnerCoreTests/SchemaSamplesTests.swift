@@ -46,6 +46,7 @@ final class SchemaSamplesTests: XCTestCase {
                 .photo(on(1, 12, 30), file: "photos/photo-0001.heic", sha256: hash, gps: place),
                 .video(on(1, 13, 40), durationMs: 15_000, endedBy: .lock, sound: true, file: "video/clip-0001.mov", sha256: hash,
                        gps: GeoPoint(lat: -33.9, lon: -70.6, alt: nil, accuracyM: nil)),
+                .marker(on(1, 21, 55), type: .clipEnded, detail: "lock"),
                 .marker(free(14, 80), type: .interrupted, detail: "crash-recovered"),
                 .marker(on(2, 15, 0), type: .resumed, detail: nil),
                 .ink(inkStart, endAt: inkStart.at.adding(milliseconds: 4000), file: "ink/ink-0001.png", sha256: hash,
