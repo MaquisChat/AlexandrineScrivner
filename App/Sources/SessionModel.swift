@@ -376,7 +376,7 @@ extension SessionNotice {
         case .clipEnded(let reason):
             switch reason {
             case .background: return "The video clip ended when the app left the screen. It was not started again."
-            case .lock: return "The video clip ended when the phone locked. It was not started again."
+            case .lock: return "The video clip ended when the screen locked. It was not started again."
             case .interruption: return "The video clip ended because of an interruption. It was not started again."
             case .user, .stop: return "The video clip ended."
             }

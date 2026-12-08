@@ -35,7 +35,7 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(MarkerType.allCases.map { Wording.marker($0, detail: nil) },
                        ["Recording started", "Paused", "Resumed", "Stopped", "Interrupted", "Location off", "Location on", "Video clip ended"])
         XCTAssertEqual(["background", "lock", "interruption", "not-saved", "something else"].map { Wording.marker(.clipEnded, detail: $0) },
-                       ["Video clip ended: the app left the screen", "Video clip ended: the phone locked",
+                       ["Video clip ended: the app left the screen", "Video clip ended: the screen locked",
                         "Video clip ended: an interruption", "Video clip not saved", "Video clip ended"])
         XCTAssertEqual(Wording.marker(.interrupted, detail: "phone call"), "Interrupted (phone call)")
         XCTAssertEqual(Wording.marker(.interrupted, detail: "crash-recovered"), "Interrupted (the app was closed unexpectedly)")
@@ -92,7 +92,7 @@ final class PageTests: XCTestCase {
         try t.startClip(file: "video/clip-0003.mov", gps: nil, at: moment(100))
         let rows = Page(t.manifest, style: .twentyFourHour).rows
         XCTAssertEqual(rows[0].content, .text("first, corrected", edited: true))
-        XCTAssertEqual(rows[1].content, .video(file: "video/clip-0001.mov", length: "0:10", note: "no sound, ended when the phone locked"))
+        XCTAssertEqual(rows[1].content, .video(file: "video/clip-0001.mov", length: "0:10", note: "no sound, ended when the screen locked"))
         XCTAssertEqual(rows[3].content, .video(file: "video/clip-0002.mov", length: "0:05", note: "ended when the app left the screen"))
         XCTAssertEqual(rows[4].content, .video(file: "video/clip-0003.mov", length: nil, note: "still recording"))
     }

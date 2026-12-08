@@ -14,7 +14,7 @@ public enum SessionNotice: Equatable, Sendable {
     /// Files in the session's folder that its page does not list: written just before the app was
     /// closed, and never recorded. They are left where they are.
     case filesNotListed([String])
-    /// A video clip ended without the owner asking: the app left the screen, the phone locked, or
+    /// A video clip ended without the owner asking: the app left the screen, the screen locked, or
     /// something interrupted it. It is on the page, and was not started again.
     case clipEnded(ClipEnd)
     /// A video clip could not be saved. It is not on the page.

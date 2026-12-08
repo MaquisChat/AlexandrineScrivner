@@ -86,7 +86,7 @@ public struct Page: Equatable, Sendable {
         case nil: parts.append("still recording")
         case .user?: break
         case .background?: parts.append("ended when the app left the screen")
-        case .lock?: parts.append("ended when the phone locked")
+        case .lock?: parts.append("ended when the screen locked")
         case .interruption?: parts.append("ended by an interruption")
         case .stop?: parts.append("ended when the session stopped")
         }

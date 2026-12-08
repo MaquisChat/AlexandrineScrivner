@@ -47,7 +47,7 @@ public enum Wording {
         case .clipEnded:
             switch detail {
             case "background": return "Video clip ended: the app left the screen"
-            case "lock": return "Video clip ended: the phone locked"
+            case "lock": return "Video clip ended: the screen locked"
             case "interruption": return "Video clip ended: an interruption"
             case "not-saved": return "Video clip not saved"
             default: return "Video clip ended"

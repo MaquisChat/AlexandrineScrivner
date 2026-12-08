@@ -21,7 +21,7 @@ This stage was built with a stand-in camera, because the real one waits for the 
 
 4. **A clip's sound is decided when it starts.** It has sound only if the audio was being recorded at that moment. A clip made while recording is paused is silent, its row says "no sound", and its file has no sound track; the session checker treats a sound track in such a clip as a fault. Pausing in the middle of a clip does not end the clip: the screen says "video without sound" for as long as the audio is paused, and the real microphone must feed the clip nothing during that time.
 
-5. **A clip that ends without being asked leaves a line on the page where it ended**, and the owner is told when they are next looking: "Video clip ended: the app left the screen", "the phone locked", or "an interruption". The clip is not started again. This adds one kind of line, `clip-ended`, to the session folder format. A clip the owner ended, or that ended with the session, needs no line.
+5. **A clip that ends without being asked leaves a line on the page where it ended**, and the owner is told when they are next looking: "Video clip ended: the app left the screen", "the screen locked", or "an interruption". The clip is not started again. This adds one kind of line, `clip-ended`, to the session folder format. A clip the owner ended, or that ended with the session, needs no line.
 
 6. **Leaving the screen means the app going to the background.** Pulling down Control Centre, or a system alert, does not end a clip.
 

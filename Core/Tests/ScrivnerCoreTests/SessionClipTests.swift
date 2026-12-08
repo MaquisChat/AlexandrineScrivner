@@ -209,7 +209,7 @@ final class SessionClipTests: XCTestCase {
         let c = try start()
         clock.advance(5); try film(c, seconds: 5, by: .lock, clock: clock)
         clock.advance(5); try film(c, seconds: 5, by: .interruption, clock: clock)
-        XCTAssertEqual(markers(c), ["Recording started", "Video clip ended: the phone locked", "Video clip ended: an interruption"])
+        XCTAssertEqual(markers(c), ["Recording started", "Video clip ended: the screen locked", "Video clip ended: an interruption"])
         XCTAssertEqual(c.notices, [.clipEnded(.lock), .clipEnded(.interruption)])
     }
 
