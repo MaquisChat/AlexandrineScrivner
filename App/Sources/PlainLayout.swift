@@ -157,7 +157,6 @@ struct PlainLayout: View {
                             .id("note-field")
                     } else {
                         NoteEntry(session: session, focus: focus, size: 19)
-                            .reportsNoteLine(session.isClipRecording)
                             .id("note-field")
                     }
                 }

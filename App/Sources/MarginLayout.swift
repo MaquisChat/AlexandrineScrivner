@@ -140,7 +140,6 @@ struct MarginLayout: View {
                             .id("note-field")
                     } else {
                         noteField
-                            .reportsNoteLine(session.isClipRecording)
                             .id("note-field")
                     }
                 }

@@ -9,7 +9,7 @@ struct CameraTile: View {
     /// An area lower than this (an iPhone's page with the keyboard up) gets the smaller tile, so
     /// that there is room beside it for the line being written.
     static let roomyHeight: CGFloat = 300
-    /// How far the tile starts from the line being written, at least.
+    /// How far the line being written stops from the tile, at least.
     static let clearOfTheLine: CGFloat = 6
 
     /// The clip's running length, as "0:23".
@@ -67,21 +67,25 @@ struct CameraTile: View {
             : fullSize
     }
 
-    /// Where the tile is until the owner moves it: the top right corner, or the bottom right
-    /// corner while the line being written is under the top one. `line` is that line's frame, or
-    /// zero when it is not on screen.
-    static func startingAnchor(avoiding line: CGRect, in area: CGRect) -> UnitPoint {
-        let top = UnitPoint(x: 1, y: 0)
-        let bottom = UnitPoint(x: 1, y: 1)
-        guard line != .zero else { return top }
-        func covers(_ anchor: UnitPoint) -> Bool {
-            let tile = Self.size(in: area)
-            let centre = Self.centre(for: anchor, in: area)
-            let frame = CGRect(x: centre.x - tile.width / 2, y: centre.y - tile.height / 2, width: tile.width, height: tile.height)
-            return frame.insetBy(dx: -clearOfTheLine, dy: -clearOfTheLine).intersects(line)
-        }
-        if !covers(top) { return top }
-        return covers(bottom) ? top : bottom
+    /// Where the tile is until the owner moves it: the top right corner of the area.
+    static let ownPlace = UnitPoint(x: 1, y: 0)
+
+    /// The tile's frame at a place given as a unit point inside the area.
+    static func frame(at anchor: UnitPoint, in area: CGRect) -> CGRect {
+        let tile = Self.size(in: area)
+        let centre = Self.centre(for: anchor, in: area)
+        return CGRect(x: centre.x - tile.width / 2, y: centre.y - tile.height / 2, width: tile.width, height: tile.height)
+    }
+
+    /// How much of the right end of the line being written is left empty for a tile at `tile`:
+    /// nothing where the line starts below the tile, and otherwise as far as the tile's left
+    /// edge and a little more. An iPhone's page with the keyboard up has no corner where the
+    /// tile is clear of a line in the middle of it, so the line gives way and the tile stays
+    /// put. Only the line's top and its right edge are looked at, and leaving the room moves
+    /// neither, so the answer cannot go back and forth.
+    static func room(besideLine line: CGRect, tile: CGRect) -> CGFloat {
+        guard tile != .zero, line != .zero, line.minY < tile.maxY + clearOfTheLine else { return 0 }
+        return max(0, line.maxX - (tile.minX - clearOfTheLine))
     }
 
     /// Where the tile's centre is, for a place given as a unit point inside the area: (1, 0) is
@@ -120,26 +124,29 @@ struct WritingAreaKey: PreferenceKey {
     }
 }
 
-/// Where the line being written is on screen, while a clip records: the camera tile starts
-/// clear of it. Zero at other times, so that scrolling the page costs nothing then.
-struct NoteLineKey: PreferenceKey {
+/// How much room the line being written has found it must leave for the camera tile.
+struct RoomForTheTileKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+private struct CameraTilePlaceKey: EnvironmentKey {
     static let defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if next != .zero {
-            value = next
-        }
+}
+
+extension EnvironmentValues {
+    /// Where the camera tile is, in the session screen's own measure, while a clip records and
+    /// the tile is where it put itself: the line being written stops short of it. Zero at other
+    /// times, and once the owner has moved the tile, which then stays where they want it.
+    var cameraTilePlace: CGRect {
+        get { self[CameraTilePlaceKey.self] }
+        set { self[CameraTilePlaceKey.self] = newValue }
     }
 }
 
 extension View {
-    /// Reports this view's frame as the line being written, while `reports` is true.
-    func reportsNoteLine(_ reports: Bool) -> some View {
-        background(GeometryReader { proxy in
-            Color.clear.preference(key: NoteLineKey.self, value: reports ? proxy.frame(in: .named("session")) : .zero)
-        })
-    }
-
     /// Reports this view's frame, less its own safe-area insets (which is what the keyboard and
     /// a strip of buttons laid over its foot take), as the area the page is written in.
     func reportsWritingArea() -> some View {

@@ -48,8 +48,8 @@ struct SessionView: View {
     @State private var writingArea: CGRect = .zero
     /// Where the owner has put the camera tile, as a unit point inside the writing area.
     @State private var tileAnchor = UnitPoint(x: 1, y: 0)
-    /// False until the owner drags the tile. Until then it places itself: top right, or bottom
-    /// right while the line being written is under that.
+    /// False until the owner drags the tile. Until then it is at the top right of the page, and
+    /// the line being written stops short of it.
     @State private var tileWasMoved = false
     @State private var tileDragStart: CGPoint?
 
@@ -58,9 +58,9 @@ struct SessionView: View {
     var body: some View {
         ZStack {
             page
-                // Over the page, under the cover and the shade. It is told where the line being
-                // written is, and only the tile is drawn again when that moves.
-                .overlayPreferenceValue(NoteLineKey.self) { line in cameraTile(avoiding: line) }
+                .environment(\.cameraTilePlace, tileOwnPlace)
+                // Over the page, under the cover and the shade.
+                .overlay { cameraTile }
             if covered {
                 cover.body(dismiss: { uncover() })
             } else if scenePhase != .active {
@@ -211,9 +211,9 @@ struct SessionView: View {
     /// The camera tile, while a clip records. While the page is covered it is not drawn at all,
     /// so nothing of it can be seen, touched or read out; the clip carries on without it.
     @ViewBuilder
-    private func cameraTile(avoiding line: CGRect) -> some View {
+    private var cameraTile: some View {
         if let counter = session.clipCounter, writingArea != .zero, !covered {
-            let anchor = tileWasMoved ? tileAnchor : CameraTile.startingAnchor(avoiding: line, in: writingArea)
+            let anchor = tileWasMoved ? tileAnchor : CameraTile.ownPlace
             CameraTile(counter: counter, soundIsLive: session.clipSoundIsLive, size: CameraTile.size(in: writingArea),
                        isOnDisk: session.clipIsOnDisk)
                 .gesture(DragGesture(coordinateSpace: .named("session"))
@@ -229,6 +229,13 @@ struct SessionView: View {
                     .onEnded { _ in tileDragStart = nil })
                 .position(CameraTile.centre(for: anchor, in: writingArea))
         }
+    }
+
+    /// Where the tile is while a clip records and the tile is in its own place: what the line
+    /// being written keeps clear of. Zero at other times, and once the owner has moved the tile.
+    private var tileOwnPlace: CGRect {
+        guard session.clipCounter != nil, !tileWasMoved, writingArea != .zero else { return .zero }
+        return CameraTile.frame(at: CameraTile.ownPlace, in: writingArea)
     }
 
     private func hide() {
