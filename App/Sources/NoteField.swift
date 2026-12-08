@@ -176,8 +176,23 @@ struct NoteEntry: View {
     @ObservedObject var session: SessionModel
     @ObservedObject var focus: WritingFocus
     let size: CGFloat
+    /// Where the camera tile is while it is in its own place; zero when there is none to mind.
+    @Environment(\.cameraTilePlace) private var tile
+    /// How much of the right end of the line is left empty, so that no word goes under the tile.
+    @State private var roomForTheTile: CGFloat = 0
 
     var body: some View {
+        entry
+            .padding(.trailing, roomForTheTile)
+            // Measured outside the room it leaves, so leaving it changes nothing that is measured.
+            .background(GeometryReader { proxy in
+                Color.clear.preference(key: RoomForTheTileKey.self,
+                                       value: CameraTile.room(besideLine: proxy.frame(in: .named("session")), tile: tile))
+            })
+            .onPreferenceChange(RoomForTheTileKey.self) { roomForTheTile = $0 }
+    }
+
+    private var entry: some View {
         ZStack(alignment: .topLeading) {
             if session.draft.isEmpty {
                 Text("Write a note")
