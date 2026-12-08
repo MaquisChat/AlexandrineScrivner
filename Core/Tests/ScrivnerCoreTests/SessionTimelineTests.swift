@@ -219,4 +219,98 @@ final class SessionTimelineTests: XCTestCase {
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertTrue(ids.allSatisfy(UUIDv7.isValid))
     }
+
+    // MARK: - Clips: what a camera knows
+
+    func clip(_ t: SessionTimeline, _ id: String) -> (durationMs: Int?, endedBy: ClipEnd?, sound: Bool)? {
+        for item in t.manifest.items {
+            if case .video(let p, let durationMs, let endedBy, let sound, _, _, _) = item, p.id == id { return (durationMs, endedBy, sound) }
+        }
+        return nil
+    }
+    func testAClipTakesTheSoundItIsGiven() throws {
+        var t = newTimeline()
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let quiet = try t.startClip(file: "video/clip-0001.mov", gps: nil, sound: false, at: moment(5))   // asked for while paused, begun after resume
+        XCTAssertEqual(clip(t, quiet)?.sound, false)
+        try t.endClip(id: quiet, by: .user, at: moment(6))
+        try t.endRecording(by: .pause, at: moment(7))
+        let loud = try t.startClip(file: "video/clip-0002.mov", gps: nil, sound: true, at: moment(8))
+        XCTAssertEqual(clip(t, loud)?.sound, true)
+        try t.endClip(id: loud, by: .user, at: moment(9))
+        let asBefore = try t.startClip(file: "video/clip-0003.mov", gps: nil, at: moment(10))              // not said: whether audio is recording now
+        XCTAssertEqual(clip(t, asBefore)?.sound, false)
+    }
+    func testTheFilesOwnLengthWinsOverTheClock() throws {
+        var t = newTimeline()
+        let id = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(0))
+        try t.endClip(id: id, by: .user, length: .file(9_400), at: moment(10))
+        XCTAssertEqual(clip(t, id)?.durationMs, 9_400)
+        let second = try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(20))
+        try t.endClip(id: second, by: .user, at: moment(30))
+        XCTAssertEqual(clip(t, second)?.durationMs, 10_000)                                              // by the clock when the file's is not given
+    }
+    func testAClipCanBeClosedWithNoLength() throws {
+        var t = newTimeline()
+        let id = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(0))
+        try t.endClip(id: id, by: .interruption, length: .unknown, at: moment(10))
+        XCTAssertNil(clip(t, id)?.durationMs); XCTAssertEqual(clip(t, id)?.endedBy, .interruption)
+        XCTAssertEqual(t.manifest.problems(finished: false), [])
+    }
+    func testAClosedClipsReasonAndLengthCanBeCorrected() throws {
+        var t = newTimeline()
+        let id = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(0))
+        try t.endClip(id: id, by: .stop, at: moment(10))
+        try t.setClip(id: id, length: .file(8_000))
+        XCTAssertEqual(clip(t, id)?.durationMs, 8_000); XCTAssertEqual(clip(t, id)?.endedBy, .stop)
+        try t.setClip(id: id, length: .unknown)
+        XCTAssertNil(clip(t, id)?.durationMs); XCTAssertEqual(clip(t, id)?.endedBy, .stop)
+        try t.setClip(id: id, endedBy: .interruption)
+        XCTAssertEqual(clip(t, id)?.endedBy, .interruption)
+        try t.setClip(id: id, length: .byTheClock)                                                       // nothing to measure any more: no change
+        XCTAssertNil(clip(t, id)?.durationMs)
+        XCTAssertThrowsError(try t.setClip(id: "nope", length: .file(1))) { XCTAssertEqual($0 as? TimelineError, .noSuchItem("nope")) }
+        let open = try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(20))
+        XCTAssertThrowsError(try t.setClip(id: open, length: .file(1))) { XCTAssertEqual($0 as? TimelineError, .noSuchItem(open)) }   // only a closed clip
+    }
+    func testOnlyOneClipAtATime() throws {
+        var t = newTimeline()
+        let first = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(0))
+        XCTAssertThrowsError(try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(1))) { XCTAssertEqual($0 as? TimelineError, .clipAlreadyOpen) }
+        XCTAssertEqual(t.manifest.items.count, 1)
+        try t.endClip(id: first, by: .user, at: moment(2))
+        XCTAssertNoThrow(try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(3)))
+    }
+    func testOpenClipElapsed() throws {
+        var t = newTimeline()
+        XCTAssertNil(t.openClipElapsedMs(at: moment(1))); XCTAssertNil(t.openClipId)
+        let id = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(3))
+        XCTAssertEqual(t.openClipId, id)
+        XCTAssertEqual(t.openClipElapsedMs(at: moment(10)), 7_000)
+        try t.endClip(id: id, by: .user, at: moment(12))
+        XCTAssertNil(t.openClipElapsedMs(at: moment(13))); XCTAssertNil(t.openClipId)
+        // A clip left open by an earlier run has an id but no clock to measure it by.
+        _ = try t.startClip(file: "video/clip-0002.mov", gps: nil, at: moment(20))
+        let back = SessionTimeline(resuming: t.manifest, ids: SeededIdSource(seed: 2))
+        XCTAssertNotNil(back.openClipId); XCTAssertNil(back.openClipElapsedMs(at: moment(30)))
+    }
+    func testRecoveryGivesAClipTheLengthReadFromItsFile() throws {
+        var t = newTimeline()
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let id = try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(30))
+        var back = SessionTimeline(resuming: t.manifest, ids: SeededIdSource(seed: 2))
+        try back.recoverAfterCrash(spanDurationMs: 42_000, clipDurationsMs: ["video/clip-0001.mov": 3_200, "video/clip-0009.mov": 1], at: moment(500))
+        XCTAssertEqual(clip(back, id)?.durationMs, 3_200); XCTAssertEqual(clip(back, id)?.endedBy, .interruption)
+        var unread = SessionTimeline(resuming: t.manifest, ids: SeededIdSource(seed: 2))
+        try unread.recoverAfterCrash(spanDurationMs: 42_000, at: moment(500))
+        XCTAssertNil(clip(unread, id)?.durationMs); XCTAssertEqual(clip(unread, id)?.endedBy, .interruption)
+    }
+    func testTheCrashLineIsNotBeforeTheEndOfAClip() throws {
+        // Paused, then a clip of 40 s whose length could be read: the session was alive at least until its end.
+        var t = newTimeline()
+        try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(100))
+        var back = SessionTimeline(resuming: t.manifest, ids: SeededIdSource(seed: 2))
+        try back.recoverAfterCrash(spanDurationMs: nil, clipDurationsMs: ["video/clip-0001.mov": 40_000], at: moment(900))
+        XCTAssertEqual(back.manifest.items.last?.placement.at, moment(140).wall)
+    }
 }

@@ -23,8 +23,19 @@ public enum TimelineError: Error, Equatable {
     case needsRecovery
     case noSuchItem(String)
     case clipAlreadyEnded(String)
+    case clipAlreadyOpen
     case nothingToRecover
     case cannotRemoveMarker
+}
+
+/// How long a clip is taken to be when it is closed.
+public enum ClipLength: Equatable, Sendable {
+    /// From when it started to now, by the monotonic clock: all that is known until the file can be read.
+    case byTheClock
+    /// The file's own length in milliseconds, which wins over the clock.
+    case file(Int)
+    /// Not known: the clip was cut short and its file may not say.
+    case unknown
 }
 
 /// Keeps a session's manifest as things happen: opens and closes recording spans, and gives every
@@ -199,16 +210,17 @@ public struct SessionTimeline: Sendable {
     /// After the app was cut off: closes what was left open and notes the interruption.
     /// `spanDurationMs` is how much of the open span's audio can be read. Nil means the length
     /// could not be read; the span is then taken to be as long as the last thing placed on it.
+    /// `clipDurationsMs` gives, by its file path, the length of any cut-off clip whose file could be read.
     /// Throws `nothingToRecover` unless `needsRecovery` is true, so a healthy recording is never closed by mistake.
-    public mutating func recoverAfterCrash(spanDurationMs: Int?, at moment: Moment) throws {
+    public mutating func recoverAfterCrash(spanDurationMs: Int?, clipDurationsMs: [String: Int] = [:], at moment: Moment) throws {
         guard needsRecovery else { throw TimelineError.nothingToRecover }
         for index in manifest.spans.indices where manifest.spans[index].endedBy == nil {
             closeSpan(at: index, by: .crashRecovered, durationMs: spanDurationMs)
         }
         for index in manifest.items.indices {
             if case .video(let p, let durationMs, nil, let sound, let file, let sha256, let gps) = manifest.items[index] {
-                manifest.items[index] = .video(p, durationMs: durationMs, endedBy: .interruption, sound: sound,
-                                               file: file, sha256: sha256, gps: gps)
+                manifest.items[index] = .video(p, durationMs: clipDurationsMs[file].map { max(0, $0) } ?? durationMs,
+                                               endedBy: .interruption, sound: sound, file: file, sha256: sha256, gps: gps)
             }
         }
         openSpanHostStart = nil
@@ -232,6 +244,16 @@ public struct SessionTimeline: Sendable {
             if end > lastKnown {
                 lastKnown = end
                 offset = span.utcOffset
+            }
+        }
+        // A clip whose length is known ran until its end.
+        for item in manifest.items {
+            if case .video(let p, let durationMs?, _, _, _, _, _) = item {
+                let end = p.at.adding(milliseconds: Int64(durationMs))
+                if end > lastKnown {
+                    lastKnown = end
+                    offset = p.utcOffset
+                }
             }
         }
         let placement = Placement(id: ids.next(at: lastKnown), at: lastKnown, utcOffset: offset, spanId: nil, offsetMs: nil)
@@ -306,23 +328,32 @@ public struct SessionTimeline: Sendable {
         return placement.id
     }
 
-    /// Starts a clip. It has sound only if audio is being recorded at this moment.
+    /// Starts a clip. One clip at a time. `sound` is whether the camera was asked for sound; when
+    /// it is not said, the clip has sound only if audio is being recorded at this moment.
     @discardableResult
-    public mutating func startClip(file: String, gps: GeoPoint?, at moment: Moment) throws -> String {
+    public mutating func startClip(file: String, gps: GeoPoint?, sound: Bool? = nil, at moment: Moment) throws -> String {
         guard !needsRecovery else { throw TimelineError.needsRecovery }
+        guard openClipId == nil else { throw TimelineError.clipAlreadyOpen }
         let placement = place(at: moment)
-        manifest.items.append(.video(placement, durationMs: nil, endedBy: nil, sound: isRecording,
+        manifest.items.append(.video(placement, durationMs: nil, endedBy: nil, sound: sound ?? isRecording,
                                      file: file, sha256: nil, gps: gps))
         openClipHostStarts[placement.id] = moment.host
         return placement.id
     }
 
-    public mutating func endClip(id: String, by end: ClipEnd, at moment: Moment) throws {
+    /// Closes a clip. Its length is the file's own when that is known, else the time since it
+    /// started by the monotonic clock, or left out altogether for a clip that was cut short.
+    public mutating func endClip(id: String, by end: ClipEnd, length: ClipLength = .byTheClock, at moment: Moment) throws {
         guard !needsRecovery else { throw TimelineError.needsRecovery }
         for index in manifest.items.indices {
             if case .video(let p, _, let endedBy, let sound, let file, let sha256, let gps) = manifest.items[index], p.id == id {
                 guard endedBy == nil else { throw TimelineError.clipAlreadyEnded(id) }
-                let duration = openClipHostStarts[id].map { max(0, Self.milliseconds(from: $0, to: moment.host)) }
+                let duration: Int?
+                switch length {
+                case .byTheClock: duration = openClipHostStarts[id].map { max(0, Self.milliseconds(from: $0, to: moment.host)) }
+                case .file(let milliseconds): duration = max(0, milliseconds)
+                case .unknown: duration = nil
+                }
                 manifest.items[index] = .video(p, durationMs: duration, endedBy: end, sound: sound,
                                                file: file, sha256: sha256, gps: gps)
                 openClipHostStarts[id] = nil
@@ -330,6 +361,41 @@ public struct SessionTimeline: Sendable {
             }
         }
         throw TimelineError.noSuchItem(id)
+    }
+
+    /// Corrects a clip that is already closed, when its file turns out to say something else: a
+    /// different reason, the file's own length, or that the length is not known after all. Only
+    /// what is given changes; `.byTheClock` changes nothing, since there is nothing left to measure.
+    public mutating func setClip(id: String, endedBy: ClipEnd? = nil, length: ClipLength? = nil) throws {
+        for index in manifest.items.indices {
+            if case .video(let p, let durationMs, let was?, let sound, let file, let sha256, let gps) = manifest.items[index], p.id == id {
+                var duration = durationMs
+                switch length {
+                case .file(let milliseconds)?: duration = max(0, milliseconds)
+                case .unknown?: duration = nil
+                case .byTheClock?, nil: break
+                }
+                manifest.items[index] = .video(p, durationMs: duration, endedBy: endedBy ?? was, sound: sound,
+                                               file: file, sha256: sha256, gps: gps)
+                return
+            }
+        }
+        throw TimelineError.noSuchItem(id)
+    }
+
+    /// The clip that has not ended, if there is one.
+    public var openClipId: String? {
+        for item in manifest.items {
+            if case .video(let p, _, nil, _, _, _, _) = item { return p.id }
+        }
+        return nil
+    }
+
+    /// How long the open clip has been running, by the monotonic clock. Nil when no clip is open,
+    /// or when it was left open by an earlier run and there is nothing to measure it by.
+    public func openClipElapsedMs(at moment: Moment) -> Int? {
+        guard let id = openClipId, let start = openClipHostStarts[id] else { return nil }
+        return max(0, Self.milliseconds(from: start, to: moment.host))
     }
 
     /// Notes on the page that location was switched off or on.
