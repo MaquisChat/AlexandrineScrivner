@@ -15,6 +15,8 @@ struct SessionActions {
     let video: () -> Void
     /// Plays a finished clip.
     let play: (PageRow) -> Void
+    /// Takes up the keyboard or a tool that writes on the page.
+    let choose: (WritingTool) -> Void
 }
 
 /// A note being changed.
@@ -30,6 +32,8 @@ struct SessionView: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.dynamicTypeSize) private var typeSize
+    /// Regular where the screen is wide: an iPad held either way, though not in a narrow window.
+    @Environment(\.horizontalSizeClass) private var widthClass
     /// "margin" (layout A) or "plain" (layout B). Remembered between sessions.
     @AppStorage("layout") private var layout = "margin"
     @StateObject private var focus = WritingFocus()
@@ -128,13 +132,24 @@ struct SessionView: View {
         }
     }
 
+    /// True where the screen is wide enough for the capture buttons to run down its left edge.
+    private var wide: Bool { widthClass == .regular }
+
     @ViewBuilder
     private var page: some View {
         Group {
-            if layout == "plain" {
-                PlainLayout(session: session, focus: focus, actions: actions)
+            if wide {
+                // The iPad arrangement: the trial line across the top, the capture buttons down
+                // the left edge, and the page in whichever layout is chosen beside them.
+                VStack(spacing: 0) {
+                    TrialBanner()
+                    HStack(spacing: 0) {
+                        PadRail(session: session, actions: actions)
+                        chosenLayout
+                    }
+                }
             } else {
-                MarginLayout(session: session, focus: focus, actions: actions)
+                chosenLayout
             }
         }
         .background(Theme.paper)
@@ -145,12 +160,24 @@ struct SessionView: View {
         .accessibilityHidden(covered)
     }
 
+    @ViewBuilder
+    private var chosenLayout: some View {
+        if layout == "plain" {
+            PlainLayout(session: session, focus: focus, actions: actions, wide: wide)
+        } else {
+            MarginLayout(session: session, focus: focus, actions: actions, wide: wide)
+        }
+    }
+
     private var actions: SessionActions {
         SessionActions(
             stop: { confirmingStop = true },
             close: { model.closeSession() },
             hide: { hide() },
             switchLayout: {
+                // A handwriting block is as wide as the page it was begun on, and the two layouts'
+                // pages differ: what is being written is closed, and goes on the page, first.
+                session.closeInk()
                 // The other layout has its own field; carry the keyboard over to it.
                 focus.handOver = focus.isWriting
                 layout = (layout == "plain") ? "margin" : "plain"
@@ -166,6 +193,17 @@ struct SessionView: View {
             play: { row in
                 if case .video(let file, _, _) = row.content, !row.isStillRecording {
                     playing = ClipToPlay(id: row.id, url: session.url(for: file))
+                }
+            },
+            choose: { tool in
+                guard tool != session.ink.tool else { return }
+                // The keyboard goes down for a tool that writes, and comes up for typing.
+                if tool.draws {
+                    dismissKeyboard()
+                }
+                session.choose(tool)
+                if !tool.draws {
+                    focus.ask()
                 }
             })
     }

@@ -32,6 +32,14 @@ final class InkModel: ObservableObject {
     /// How many of the strokes last written could be read back from the drawing data and paired
     /// with the session's list. Worked out in the simulator only, for the automatic walkthrough.
     @Published private(set) var matchedOnDisk: Int?
+    /// The block on the page that is being changed, or nil while a new block is being written.
+    @Published private(set) var changingId: String?
+    /// How wide the block being changed is, in points. Nothing (zero) for a new block, which is
+    /// as wide as the page. A block written on a wider page than this one is shown smaller, to fit.
+    @Published private(set) var ownWidth: Double = 0
+
+    /// Writing by hand is offered on an iPad. An iPhone shows handwriting and offers none.
+    let offersHandwriting: Bool
 
     /// What the canvas shows.
     private(set) var drawing = PKDrawing()
@@ -49,8 +57,11 @@ final class InkModel: ObservableObject {
     init(controller: SessionController, sessionChanged: @escaping () -> Void) {
         self.controller = controller
         self.sessionChanged = sessionChanged
+        offersHandwriting = UIDevice.current.userInterfaceIdiom == .pad
         let remembered = UserDefaults.standard.string(forKey: "tool").flatMap(WritingTool.init(rawValue:))
-        tool = UIDevice.current.userInterfaceIdiom == .pad ? (remembered ?? .keyboard) : .keyboard
+        // A session opens with the tool last used here; one that was left on the eraser opens with the pen.
+        let opening = remembered == .eraser ? WritingTool.pen : (remembered ?? .keyboard)
+        tool = offersHandwriting ? opening : .keyboard
     }
 
     /// What the writing area says to the walkthrough and to VoiceOver.
@@ -60,14 +71,15 @@ final class InkModel: ObservableObject {
         return "\(strokes), \(matchedOnDisk) matched"
     }
 
-    /// True while a block is open, whether or not it has a stroke yet.
-    var isWriting: Bool { tool.draws }
+    /// True while there is a block to be done with: one that has been given its files, or strokes
+    /// that are about to be.
+    var hasBlock: Bool { controller.openInkFiles != nil || strokeCount > 0 }
 
     // MARK: - What the owner does
 
     /// Chooses a tool. Going back to the keyboard closes the block being written.
     func choose(_ new: WritingTool) {
-        guard new != tool else { return }
+        guard offersHandwriting, new != tool else { return }
         if !new.draws {
             close()
         }
@@ -83,7 +95,8 @@ final class InkModel: ObservableObject {
         guard after != before else { return }
         drawing = new
         strokeCount = after.count
-        height = InkArea.height(now: height, inkBottom: InkArea.inkBottom(strokes: after.map(\.bounds)))
+        let inkBottom = InkArea.inkBottom(strokes: after.map(\.bounds))
+        height = InkArea.height(now: height, inkBottom: inkBottom)
         needsWriting = true
         #if targetEnvironment(simulator)
         let had = Set(before.map(\.at.millisecondsSince1970))
@@ -96,6 +109,12 @@ final class InkModel: ObservableObject {
         let still = Set(after.map(\.at.millisecondsSince1970))
         if before.contains(where: { !still.contains($0.at.millisecondsSince1970) }) {
             write()
+        }
+        // A new block that has reached its greatest height is closed, and a fresh area stands in
+        // its place for what comes next. A block being changed stays open until the owner is done.
+        if changingId == nil, InkArea.isFull(height: height, inkBottom: inkBottom) {
+            Trace.note("ink: the area is full, so the block is closed")
+            close()
         }
     }
 
@@ -124,6 +143,8 @@ final class InkModel: ObservableObject {
         matchedOnDisk = nil
         hadWhenOpened = []
         needsWriting = false
+        changingId = nil
+        ownWidth = 0
         sessionChanged()
     }
 
@@ -143,6 +164,13 @@ final class InkModel: ObservableObject {
         strokeCount = strokes.count
         hadWhenOpened = Set(strokes.map(\.at.millisecondsSince1970))
         height = InkArea.height(now: InkArea.firstHeight, inkBottom: InkArea.inkBottom(strokes: strokes.map(\.bounds)))
+        changingId = id
+        ownWidth = InkArea.pictureSize(strokes: strokes.map(\.bounds)).width
+        // A block is changed with a tool that writes. The keyboard makes way for the pen.
+        if !tool.draws {
+            tool = .pen
+            UserDefaults.standard.set(WritingTool.pen.rawValue, forKey: "tool")
+        }
         sessionChanged()
         return true
     }

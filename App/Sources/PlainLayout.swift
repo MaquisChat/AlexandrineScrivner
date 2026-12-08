@@ -8,10 +8,25 @@ struct PlainLayout: View {
     @ObservedObject var session: SessionModel
     @ObservedObject var focus: WritingFocus
     let actions: SessionActions
+    /// True where the screen is wide enough for the capture buttons to run down its left edge:
+    /// the session screen then draws them, and the trial line, itself.
+    let wide: Bool
+    /// The handwriting being written, and the tool in hand (always the keyboard on an iPhone).
+    @ObservedObject private var ink: InkModel
+
+    init(session: SessionModel, focus: WritingFocus, actions: SessionActions, wide: Bool = false) {
+        _session = ObservedObject(wrappedValue: session)
+        _focus = ObservedObject(wrappedValue: focus)
+        self.actions = actions
+        self.wide = wide
+        _ink = ObservedObject(wrappedValue: session.ink)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            TrialBanner()
+            if !wide {
+                TrialBanner()
+            }
             header
             NoticeBanner(notices: session.notices) { session.clearNotices() }
             StateBanner(session: session)
@@ -135,10 +150,16 @@ struct PlainLayout: View {
                         }
                     }
                     // Outside the part of the page that is built only as it comes into view: a
-                    // box that was thrown away and made again would drop the keyboard.
-                    NoteEntry(session: session, focus: focus, size: 19)
-                        .reportsNoteLine(session.isClipRecording)
-                        .id("note-field")
+                    // box that was thrown away and made again would drop the keyboard. With a
+                    // tool that writes in hand, the writing area stands in the note field's place.
+                    if ink.tool.draws {
+                        WritingArea(ink: ink)
+                            .id("note-field")
+                    } else {
+                        NoteEntry(session: session, focus: focus, size: 19)
+                            .reportsNoteLine(session.isClipRecording)
+                            .id("note-field")
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 10)
@@ -146,19 +167,46 @@ struct PlainLayout: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .reportsWritingArea()
-            // The buttons take their own room at the bottom, above the keyboard when it is up,
-            // so the line being written is never underneath them.
+            // What stands at the foot takes its own room, above the keyboard when it is up, so
+            // the line being written is never underneath it: the tools on an iPad, and the
+            // buttons where they are not down the left edge.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                floatingButtons
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
+                VStack(spacing: 8) {
+                    if ink.offersHandwriting {
+                        ToolPill(ink: ink, choose: actions.choose)
+                    }
+                    if !wide {
+                        floatingButtons
+                    }
+                }
+                .padding(.top, 6)
+                .padding(.bottom, 10)
             }
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo("note-field", anchor: .bottom) }
             }
+            .onChange(of: ink.tool.draws) {
+                // The writing area is much taller than the note field: bring all of it into view,
+                // now and again once the keyboard has gone.
+                bringTheFootIntoView(proxy)
+            }
+            .onChange(of: ink.changingId) {
+                // A block opened to be changed is changed at the foot of the page.
+                if ink.changingId != nil {
+                    bringTheFootIntoView(proxy)
+                }
+            }
             .onAppear {
                 proxy.scrollTo("note-field", anchor: .bottom)
             }
+        }
+    }
+
+    private func bringTheFootIntoView(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo("note-field", anchor: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            proxy.scrollTo("note-field", anchor: .bottom)
         }
     }
 
@@ -204,12 +252,13 @@ private struct RoundButton: View {
     }
 }
 
-/// The plain page groups each note with the photos and clips made straight after it, so they can
-/// sit beside it. Markers stand alone.
+/// The plain page groups each note, and each block of handwriting, with the photos and clips
+/// made straight after it, so they can sit beside it. Markers stand alone.
 struct PlainBlock: Identifiable {
     enum Kind {
         case marker(String)
-        /// A note (nil when photos stand on their own) and what was made straight after it.
+        /// A note or a block of handwriting (nil when photos stand on their own) and what was
+        /// made straight after it.
         case note(row: PageRow?, media: [PageRow])
     }
 
@@ -225,7 +274,7 @@ struct PlainBlock: Identifiable {
             case .marker(let text):
                 blocks.append(PlainBlock(id: row.id, kind: .marker(text)))
                 index += 1
-            case .text:
+            case .text, .ink:
                 var media: [PageRow] = []
                 var next = index + 1
                 while next < rows.count, rows[next].isMedia {
@@ -234,7 +283,7 @@ struct PlainBlock: Identifiable {
                 }
                 blocks.append(PlainBlock(id: row.id, kind: .note(row: row, media: media)))
                 index = next
-            case .photo, .video, .ink:
+            case .photo, .video:
                 var media: [PageRow] = []
                 var next = index
                 while next < rows.count, rows[next].isMedia {
@@ -252,8 +301,8 @@ struct PlainBlock: Identifiable {
 private extension PageRow {
     var isMedia: Bool {
         switch content {
-        case .photo, .video, .ink: return true
-        case .marker, .text: return false
+        case .photo, .video: return true
+        case .marker, .text, .ink: return false
         }
     }
 }
@@ -282,6 +331,10 @@ private struct PlainBlockView: View {
             HStack(alignment: .top, spacing: 14) {
                 if let row, case .text(let text, let edited) = row.content {
                     NoteText(text: text, edited: edited, size: 19) { onEdit(row) }
+                } else if let row, case .ink = row.content {
+                    // Handwriting sits in the flow of the page like a paragraph, at the size it was written.
+                    InkRow(row: row, session: session)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)
                 }
@@ -314,11 +367,6 @@ private struct PlainMedia: View {
                         .accessibilityAddTraits(.isImage)
                         .accessibilityLabel("Photo taken at \(row.time)")
                         .accessibilityIdentifier("photo-row")
-                } else {
-                    RoundedRectangle(cornerRadius: 8)
-                        .fill(Theme.thumbnail)
-                        .frame(width: 76, height: 76)
-                        .overlay(Image(systemName: "pencil.tip").foregroundStyle(Theme.secondary))
                 }
                 Text(row.time)
                     .font(Theme.ui(12))

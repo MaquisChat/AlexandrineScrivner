@@ -13,6 +13,32 @@ final class InkCanvasView: PKCanvasView {
     /// There is no undo. A shake or a three-finger swipe would otherwise bring erased strokes back.
     override var undoManager: UndoManager? { nil }
 
+    /// How much smaller than life the drawing is shown: 1, or less while a block that was written
+    /// on a wider page is being changed on a narrower one. Strokes keep their own measure.
+    var fit: CGFloat = 1 {
+        didSet {
+            if fit != oldValue {
+                setNeedsLayout()
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard abs(zoomScale - fit) > 0.0005 else { return }
+        // The canvas is its own scroll view: showing it smaller is its zoom, held at one value.
+        if fit < minimumZoomScale {
+            minimumZoomScale = fit
+            maximumZoomScale = fit
+        } else {
+            maximumZoomScale = fit
+            minimumZoomScale = fit
+        }
+        zoomScale = fit
+        contentSize = bounds.size
+        contentOffset = .zero
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
@@ -32,6 +58,8 @@ final class InkCanvasView: PKCanvasView {
 /// The canvas in the page.
 struct InkCanvas: UIViewRepresentable {
     @ObservedObject var ink: InkModel
+    /// How much smaller than life the canvas is shown (see `InkCanvasView.fit`).
+    var fit: CGFloat = 1
 
     func makeCoordinator() -> Coordinator {
         Coordinator(onChange: { [ink] drawing in ink.changed(drawing) })
@@ -51,6 +79,7 @@ struct InkCanvas: UIViewRepresentable {
         canvas.maximumSupportedContentVersion = .version1
         canvas.drawing = ink.drawing
         canvas.tool = Self.tool(for: ink.tool)
+        canvas.fit = fit
         context.coordinator.loaded = ink.loaded
         context.coordinator.tool = ink.tool
         canvas.delegate = context.coordinator
@@ -71,6 +100,7 @@ struct InkCanvas: UIViewRepresentable {
             coordinator.tool = ink.tool
             canvas.tool = Self.tool(for: ink.tool)
         }
+        canvas.fit = fit
         canvas.accessibilityValue = ink.says
     }
 
@@ -109,15 +139,63 @@ struct InkCanvas: UIViewRepresentable {
     }
 }
 
-/// The area handwriting is made in, at the foot of the page: a white card in both appearances.
+/// The area handwriting is made in, at the foot of the page: a white card in both appearances,
+/// with a line above it that says what it is for and a Done button once there is something to
+/// be done with.
 struct WritingArea: View {
     @ObservedObject var ink: InkModel
+    /// How wide the area is on the page, as last measured.
+    @State private var width: CGFloat = 0
 
     var body: some View {
-        InkCanvas(ink: ink)
-            .frame(maxWidth: .infinity)
-            .frame(height: ink.height)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.rule))
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Text(ink.changingId == nil ? "Write here by hand" : "Changing this handwriting")
+                    .font(Theme.ui(12, .semibold))
+                    .foregroundStyle(Theme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if ink.hasBlock {
+                    Button("Done") { ink.close() }
+                        .font(Theme.ui(13, .semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                        .accessibilityIdentifier("ink-done")
+                        .accessibilityLabel("Done with this handwriting")
+                }
+            }
+            .frame(minHeight: 44)
+            InkCanvas(ink: ink, fit: fit)
+                .frame(maxWidth: .infinity)
+                .frame(height: CGFloat(ink.height) * fit)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.rule))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(GeometryReader { proxy in
+            Color.clear.preference(key: WritingWidthKey.self, value: proxy.size.width)
+        })
+        .onPreferenceChange(WritingWidthKey.self) { width = $0 }
+        .onChange(of: width) { old, new in
+            // The page became wider or narrower (the iPad was turned): a block is as wide as the
+            // page it was begun on, so what was being written is closed and a fresh area stands here.
+            if old > 0, abs(new - old) > 1 {
+                ink.close()
+            }
+        }
+    }
+
+    /// Less than 1 while the block being changed is wider than this page: it is shown smaller,
+    /// never cut off.
+    private var fit: CGFloat {
+        guard width > 0, ink.ownWidth > Double(width) else { return 1 }
+        return width / CGFloat(ink.ownWidth)
+    }
+}
+
+/// How wide the writing area is.
+private struct WritingWidthKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

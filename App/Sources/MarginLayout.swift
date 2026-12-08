@@ -8,25 +8,33 @@ struct MarginLayout: View {
     @ObservedObject var session: SessionModel
     @ObservedObject var focus: WritingFocus
     let actions: SessionActions
+    /// True where the screen is wide enough for the capture buttons to run down its left edge:
+    /// the session screen then draws them, and the trial line, itself.
+    let wide: Bool
     /// The handwriting being written, and the tool in hand (always the keyboard on an iPhone).
     @ObservedObject private var ink: InkModel
 
-    init(session: SessionModel, focus: WritingFocus, actions: SessionActions) {
+    init(session: SessionModel, focus: WritingFocus, actions: SessionActions, wide: Bool = false) {
         _session = ObservedObject(wrappedValue: session)
         _focus = ObservedObject(wrappedValue: focus)
         self.actions = actions
+        self.wide = wide
         _ink = ObservedObject(wrappedValue: session.ink)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            TrialBanner()
+            if !wide {
+                TrialBanner()
+            }
             recorderBar
             strip
             NoticeBanner(notices: session.notices) { session.clearNotices() }
             StateBanner(session: session)
             page
-            bottomBar
+            if !wide {
+                bottomBar
+            }
         }
     }
 
@@ -142,21 +150,34 @@ struct MarginLayout: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .reportsWritingArea()
+            // On an iPad the tools stand at the foot of the page, above the keyboard when it is up.
+            .toolsAtTheFoot(ink, choose: actions.choose)
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo("note-field", anchor: .bottom) }
             }
             .onChange(of: ink.tool.draws) {
                 // The writing area is much taller than the note field: bring all of it into view,
                 // now and again once the keyboard has gone.
-                proxy.scrollTo("note-field", anchor: .bottom)
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                    proxy.scrollTo("note-field", anchor: .bottom)
+                bringTheFootIntoView(proxy)
+            }
+            .onChange(of: ink.changingId) {
+                // A block opened to be changed is changed at the foot of the page.
+                if ink.changingId != nil {
+                    bringTheFootIntoView(proxy)
                 }
             }
             .onAppear {
                 // A session opened to be read starts where it left off, not at its first line.
                 proxy.scrollTo("note-field", anchor: .bottom)
             }
+        }
+    }
+
+    private func bringTheFootIntoView(_ proxy: ScrollViewProxy) {
+        proxy.scrollTo("note-field", anchor: .bottom)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            proxy.scrollTo("note-field", anchor: .bottom)
         }
     }
 
@@ -168,6 +189,8 @@ struct MarginLayout: View {
                 .monospacedDigit()
                 .foregroundStyle(Theme.secondary)
                 .frame(width: MarginRow.marginWidth(for: session.style), alignment: .trailing)
+                // Level with the words above the area.
+                .padding(.top, 14)
                 .accessibilityHidden(true)
             WritingArea(ink: ink)
         }
@@ -192,15 +215,6 @@ struct MarginLayout: View {
         HStack(spacing: 10) {
             BarButton(title: "Photo", systemImage: "camera", identifier: "photo") { session.takePhoto() }
             VideoBarButton(session: session, action: actions.video)
-            if UIDevice.current.userInterfaceIdiom == .pad {
-                // Writing by hand is for the iPad: type, or write on the page.
-                BarButton(title: "Type", systemImage: "keyboard", identifier: "tool-keyboard", isChosen: !ink.tool.draws) {
-                    choose(.keyboard)
-                }
-                BarButton(title: "Write", systemImage: "pencil.tip", identifier: "tool-pen", isChosen: ink.tool.draws) {
-                    choose(.pen)
-                }
-            }
             Spacer(minLength: 0)
             Button(action: actions.hide) {
                 Label("Hide", systemImage: "eye.slash")
@@ -216,18 +230,6 @@ struct MarginLayout: View {
         .padding(.vertical, 10)
         .background(Theme.paper)
         .overlay(alignment: .top) { Rectangle().fill(Theme.rule).frame(height: 1) }
-    }
-
-    /// Takes up the keyboard or the pen. The keyboard goes down for the pen and comes up for typing.
-    private func choose(_ tool: WritingTool) {
-        guard tool != ink.tool else { return }
-        if tool.draws {
-            dismissKeyboard()
-        }
-        session.choose(tool)
-        if !tool.draws {
-            focus.ask()
-        }
     }
 }
 
@@ -285,8 +287,6 @@ private struct BarButton: View {
     let title: String
     let systemImage: String
     let identifier: String
-    /// True for the one of a pair that is in use: it is drawn filled.
-    var isChosen = false
     let action: () -> Void
 
     var body: some View {
@@ -298,13 +298,10 @@ private struct BarButton: View {
                     .font(Theme.ui(12, .medium))
             }
             .frame(minWidth: 64, minHeight: 52)
-            .foregroundStyle(isChosen ? Theme.onInk : Theme.ink)
-            .background(isChosen ? Theme.ink : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(isChosen ? Theme.ink : Theme.outline))
+            .foregroundStyle(Theme.ink)
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.outline))
         }
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(title == "Photo" ? "Take photo" : title)
-        .accessibilityAddTraits(isChosen ? .isSelected : [])
     }
 }

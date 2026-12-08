@@ -54,12 +54,8 @@ struct MarginRow: View {
                 .accessibilityIdentifier("photo-row")
         case .video(_, let length, let note):
             ClipRow(row: row, length: length, note: note) { onPlay(row) }
-        case .ink(let file, let width, let height):
-            InkRowPicture(url: session.url(for: file), width: width, height: height)
-                .accessibilityElement(children: .ignore)
-                .accessibilityAddTraits(.isImage)
-                .accessibilityLabel("Handwriting from \(row.time)")
-                .accessibilityIdentifier("ink-row")
+        case .ink:
+            InkRow(row: row, session: session)
         }
     }
 }
@@ -152,49 +148,6 @@ struct PhotoThumbnail: View {
         .frame(width: side, height: square ? side : side * 0.75)
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.rule))
-    }
-}
-
-/// A handwriting block on the page: its picture, dark ink on a white card in both appearances,
-/// at the size it was written and never wider than the page.
-struct InkRowPicture: View {
-    let url: URL
-    let width: Double
-    let height: Double
-
-    var body: some View {
-        Group {
-            if let image = InkPictureCache.image(for: url) {
-                Image(uiImage: image)
-                    .resizable()
-            } else {
-                Color.white
-                    .overlay(Image(systemName: "pencil.tip").foregroundStyle(Color.gray))
-            }
-        }
-        .aspectRatio(CGSize(width: max(width, 1), height: max(height, 1)), contentMode: .fit)
-        .frame(maxWidth: width, alignment: .leading)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.rule))
-    }
-}
-
-/// The pictures of handwriting blocks, kept in memory while the page is open. A block that is
-/// changed has its picture replaced on disk under the same name, so a picture is remembered
-/// together with when its file was last written.
-enum InkPictureCache {
-    private static let cache = NSCache<NSString, UIImage>()
-
-    static func image(for url: URL) -> UIImage? {
-        let written = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-        guard let written else { return nil }
-        let key = "\(url.path)#\(written.timeIntervalSince1970)" as NSString
-        if let cached = cache.object(forKey: key) {
-            return cached
-        }
-        guard let image = UIImage(contentsOfFile: url.path) else { return nil }
-        cache.setObject(image, forKey: key)
-        return image
     }
 }
 

@@ -41,9 +41,17 @@ final class SessionModel: ObservableObject, Identifiable {
     @Published private(set) var clipIsOnDisk = false
     /// The clock time the handwriting block being written began, or empty until it has a stroke.
     @Published private(set) var inkTime = ""
+    /// The block on the page that is open to be changed, if one is. Its row stays where it is.
+    @Published private(set) var changingInkId: String?
+    /// Goes up whenever handwriting is written to disk or a block is closed, so that the picture
+    /// of a block that was changed is read again.
+    @Published private(set) var inkVersion = 0
 
     /// The handwriting being written or changed, and the tool in hand.
-    private(set) lazy var ink: InkModel = InkModel(controller: controller, sessionChanged: { [weak self] in self?.publish() })
+    private(set) lazy var ink: InkModel = InkModel(controller: controller, sessionChanged: { [weak self] in self?.inkChanged() })
+
+    /// Writing by hand is offered on an iPad. An iPhone shows handwriting and offers none.
+    var offersHandwriting: Bool { ink.offersHandwriting }
 
     private let controller: SessionController
     private var timer: Timer?
@@ -143,6 +151,21 @@ final class SessionModel: ObservableObject, Identifiable {
         }
         ink.choose(tool)
         publish()
+    }
+
+    /// A handwriting block on the page is opened to be added to or erased from. That is done in
+    /// the writing area at the foot of the page; the block keeps its place and its time.
+    func changeInk(id: String) {
+        guard offersHandwriting, ink.changingId != id else { return }
+        controller.finishNote()
+        draft = ""
+        ink.open(id: id)
+        publish()
+    }
+
+    /// Closes the handwriting block that is open, if one is: the layout is about to change.
+    func closeInk() {
+        ink.close()
     }
 
     func resume() {
@@ -416,14 +439,25 @@ final class SessionModel: ObservableObject, Identifiable {
         #endif
     }
 
+    /// The handwriting model has told the session something, or written a block's files.
+    private func inkChanged() {
+        inkVersion += 1
+        publish()
+    }
+
     private func publish() {
         let whole = controller.page(style: style)
         let open = controller.openNoteId
         draftTime = whole.rows.first { $0.id == open }?.time ?? ""
-        // The handwriting block being written is shown in the writing area, so its row is left off too.
+        // A new handwriting block is shown in the writing area until it is closed, so its row is
+        // left off too. A block that is being changed keeps its row, which says so.
         let openInk = controller.openInkId
+        let changing = openInk != nil && ink.changingId == openInk ? openInk : nil
         inkTime = whole.rows.first { $0.id == openInk }?.time ?? ""
-        rows = whole.rows.filter { $0.id != open && $0.id != openInk }
+        rows = whole.rows.filter { $0.id != open && ($0.id != openInk || $0.id == changing) }
+        if changingInkId != changing {
+            changingInkId = changing
+        }
         page = whole
         isRecording = controller.isRecording
         recorder = controller.recorderState
