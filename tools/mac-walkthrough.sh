@@ -30,7 +30,17 @@ LOG="build/logs/walkthrough-$(date +%Y%m%d-%H%M%S).log"
 DEVICE="${SCRIVNER_SIMULATOR:-iPhone 17 Pro}"
 RESULT="build/walkthrough.xcresult"
 
+# A Mac hosted by GitHub sometimes takes what this script prints at only ten lines a second, and
+# ends the step five seconds after the script ends: whatever it has not taken by then (up to
+# 64 KB, some 2,000 short lines) is lost, the last line with it. So the script waits there
+# before its last line, once the walks have run and there is that much to lose.
+walks_ran=0
+let_the_log_catch_up() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || [ "$walks_ran" != "1" ] || sleep 240
+}
+
 fail() {
+  let_the_log_catch_up
   echo "WALKTHROUGH FAILED: $1, log: $LOG"
   exit 1
 }
@@ -151,6 +161,7 @@ xcodebuild test \
   2>&1 | scrub | tee -a "$LOG" | grep -E "^(Test Case|Test Suite|\*\*|.*error:|.*: error|Testing started|.*passed|.*failed)"
 # The first command's own result: nothing may come between the pipeline and this line.
 status="${PIPESTATUS[0]}"
+walks_ran=1
 kill "$watcher" 2>/dev/null
 wait "$watcher" 2>/dev/null
 
@@ -229,6 +240,7 @@ rm -rf build/walkthrough-sessions
 mkdir -p build/walkthrough-sessions
 if [ -n "${SCRIVNER_WALKS:-}" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
   echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
+  let_the_log_catch_up
   echo "WALKTHROUGH OK (${count:-0} screenshots; only: $SCRIVNER_WALKS)"
   exit 0
 fi
@@ -280,4 +292,5 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   done
 fi
 
+let_the_log_catch_up
 echo "WALKTHROUGH OK (${count:-0} screenshots; $photos_checked photos and $clips_checked clips looked inside${SCRIVNER_WALKS:+; only: $SCRIVNER_WALKS})"

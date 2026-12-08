@@ -16,6 +16,18 @@ final class WalkthroughTests: XCTestCase {
         app.launchArguments = ["-uiTesting", "-resetSessions"]
     }
 
+    private var firstFailureShown = false
+
+    /// The screen as it was when the first check failed, which says more about why than anything
+    /// written afterwards.
+    override func record(_ issue: XCTIssue) {
+        if !firstFailureShown {
+            firstFailureShown = true
+            shot("first-failure")
+        }
+        super.record(issue)
+    }
+
     // MARK: - Helpers
 
     private func shot(_ name: String) {
@@ -565,6 +577,8 @@ final class WalkthroughTests: XCTestCase {
         expectKeyboard("a new session opens ready to be typed into")
         app.typeText("Before the clip")
         XCTAssertTrue(eventually { self.typedSoFar == "Before the clip" })
+
+        XCTAssertTrue(noteFieldTakesKeyboard(), "the keyboard is still up once the first words are typed")
 
         // Two quick taps start one clip; they do not start and end one.
         button("video").doubleTap()

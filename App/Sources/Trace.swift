@@ -17,6 +17,7 @@ enum Trace {
         #if targetEnvironment(simulator)
         Recorder.shared.write("launched: \(ProcessInfo.processInfo.arguments.dropFirst().joined(separator: " "))")
         Recorder.shared.watchTheMainThread()
+        Recorder.shared.watchTheKeyboard()
         #endif
     }
 }
@@ -35,6 +36,27 @@ private final class Recorder: @unchecked Sendable {
     private var lastCheck = ProcessInfo.processInfo.systemUptime
     private var waiting = false
     private var saidSo = false
+    private var observers: [NSObjectProtocol] = []
+
+    /// A line each time the keyboard comes or goes, and each time the app stops or starts being
+    /// the one in front, so that a walk which finds the keyboard gone can say when it went. The
+    /// notices are asked for by the names the system gives them, which is all this file needs
+    /// of the screen's side of the app.
+    func watchTheKeyboard() {
+        let watched = [
+            ("UIKeyboardDidShowNotification", "keyboard: up"),
+            ("UIKeyboardWillHideNotification", "keyboard: going down"),
+            ("UIKeyboardDidHideNotification", "keyboard: down"),
+            ("UIApplicationWillResignActiveNotification", "app: no longer in front"),
+            ("UIApplicationDidBecomeActiveNotification", "app: in front"),
+        ]
+        for (name, words) in watched {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: Notification.Name(name), object: nil, queue: nil) { [weak self] _ in
+                    self?.write(words)
+                })
+        }
+    }
 
     func write(_ line: String) {
         let now = Date()
