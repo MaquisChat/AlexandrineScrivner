@@ -126,14 +126,17 @@ public enum InkMark: Equatable, Sendable {
     case found(at: Instant, bounds: [Double])
 }
 
-/// A stroke as the drawing data describes it: when it began and its box on the block's canvas.
+/// A stroke as the drawing data describes it: when it began, its box on the block's canvas, and
+/// when it ended if the data can say.
 public struct InkFound: Equatable, Sendable {
     public let at: Instant
     public let bounds: [Double]
+    public let ended: Instant?
 
-    public init(at: Instant, bounds: [Double]) {
+    public init(at: Instant, bounds: [Double], ended: Instant? = nil) {
         self.at = at
         self.bounds = bounds
+        self.ended = ended
     }
 }
 
@@ -147,11 +150,12 @@ public enum InkMatch {
     public static let toleranceMs: Int64 = 2
 
     /// One mark for each stroke of the drawing, in drawing order. `new` gives, for a stroke made in
-    /// this run (by its place in the drawing), the moment drawing began; its time is replaced by the
-    /// stroke's own.
-    public static func marks(drawing: [InkFound], listed: [InkStroke], new: (Int) -> Moment? = { _ in nil }) -> [InkMark] {
+    /// this run, the moment it began; its time is replaced by the stroke's own. It is asked by the
+    /// stroke itself and never by the stroke's place in the drawing, which changes whenever an
+    /// earlier stroke is erased.
+    public static func marks(drawing: [InkFound], listed: [InkStroke], new: (InkFound) -> Moment? = { _ in nil }) -> [InkMark] {
         var used = Set<Int>()
-        return drawing.enumerated().map { index, stroke in
+        return drawing.map { stroke in
             let match = listed.indices.first { candidate in
                 !used.contains(candidate)
                     && abs(listed[candidate].at.millisecondsSince1970 - stroke.at.millisecondsSince1970) <= toleranceMs
@@ -160,7 +164,7 @@ public enum InkMatch {
                 used.insert(match)
                 return .kept(match)
             }
-            if let began = new(index) {
+            if let began = new(stroke) {
                 return .new(began: Moment(host: began.host, wall: stroke.at, utcOffset: began.utcOffset, timeZone: began.timeZone),
                             bounds: stroke.bounds)
             }

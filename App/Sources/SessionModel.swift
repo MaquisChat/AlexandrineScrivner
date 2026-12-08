@@ -447,6 +447,10 @@ extension SessionNotice {
             case .interruption: return "The video clip ended because of an interruption. It was not started again."
             case .user, .stop: return "The video clip ended."
             }
+        case .inkRepaired:
+            return "Some handwriting was brought back in line with what was saved."
+        case .inkNotSaved:
+            return "The latest handwriting could not be saved. It will be tried again."
         case .clipNotSaved: return "The video clip could not be saved and is not on the page."
         case .clipCutShort: return "The video clip stopped because of a problem. What was recorded before that has been kept, but it may not play."
         case .recovered(let dropped):

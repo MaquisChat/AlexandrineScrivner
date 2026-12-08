@@ -228,7 +228,7 @@
                 "items": { "type": "number" },
                 "minItems": 4,
                 "maxItems": 4,
-                "description": "The stroke's box on the page: x, y, width, height."
+                "description": "The stroke's box, in points on the block's own canvas, measured from its top-left corner: x, y, width, height."
               }
             }
           }

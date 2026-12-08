@@ -17,6 +17,19 @@ public struct Moment: Equatable, Sendable {
     }
 }
 
+extension Moment {
+    /// The moment an earlier instant was, worked out from both clocks read together now.
+    ///
+    /// Drawing data gives each stroke its own start time on the wall clock. How long ago that was
+    /// is taken off the steady clock's reading, which gives the stroke its place on the audio
+    /// without anything having to be noted while the stroke was being made. An instant that is
+    /// not earlier than now is taken to be now.
+    public static func earlier(at instant: Instant, readingNow now: Moment) -> Moment {
+        let ago = max(0, now.wall.millisecondsSince1970 - instant.millisecondsSince1970)
+        return Moment(host: now.host - Double(ago) / 1000, wall: instant, utcOffset: now.utcOffset, timeZone: now.timeZone)
+    }
+}
+
 public enum TimelineError: Error, Equatable {
     case alreadyRecording
     case notRecording
@@ -352,6 +365,19 @@ public struct SessionTimeline: Sendable {
         guard !strokes.isEmpty else { throw TimelineError.emptyInk }
         let placement = place(at: moment)
         manifest.items.append(.ink(placement, endAt: endAt.map { max($0, placement.at) }, file: file, sha256: nil,
+                                   data: data, dataSha256: nil, strokes: strokes))
+        return placement.id
+    }
+
+    /// Lists a handwriting block whose first stroke has a time but no moment on the steady clock
+    /// (it was found in the block's drawing). The block gets that time and no place on the audio.
+    @discardableResult
+    public mutating func addInk(file: String, data: String, strokes: [InkStroke], endAt: Instant?,
+                                foundAt at: Instant, utcOffset: UTCOffset) throws -> String {
+        guard !needsRecovery else { throw TimelineError.needsRecovery }
+        guard !strokes.isEmpty else { throw TimelineError.emptyInk }
+        let placement = Placement(id: ids.next(at: at), at: at, utcOffset: utcOffset, spanId: nil, offsetMs: nil)
+        manifest.items.append(.ink(placement, endAt: endAt.map { max($0, at) }, file: file, sha256: nil,
                                    data: data, dataSha256: nil, strokes: strokes))
         return placement.id
     }

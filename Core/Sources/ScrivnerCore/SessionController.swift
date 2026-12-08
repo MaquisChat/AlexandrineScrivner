@@ -103,6 +103,10 @@ public final class SessionController {
         /// The session was finished when the block was opened. It is made complete again when the
         /// block is closed, unless recording has started meanwhile.
         var finishAfter: Bool
+        /// A clip's answer came in while this block was open, and the session was to be finished
+        /// then. It is finished when the block closes instead: a checksum is never worked out
+        /// for a file that is still being written.
+        var owesFinish = false
     }
     private var inkInFlight: InkInFlight?
     /// The highest handwriting number ever handed out in this run, so a number is never used twice.
@@ -456,7 +460,13 @@ public final class SessionController {
     /// After a clip's answer: the session is made complete again if it was complete before the
     /// clip, or if Stop was waiting for the clip's file; the folder may take its new name.
     private func settle(after clip: ClipInFlight) {
-        if clip.finishAfter && !isRecording {
+        if clip.finishAfter && !isRecording && inkInFlight != nil {
+            // A handwriting block is open, and its files may still change. The session is
+            // finished when the block closes.
+            inkInFlight?.owesFinish = true
+            renameFolderIfNeeded()
+            save()
+        } else if clip.finishAfter && !isRecording {
             renameFolderIfNeeded()
             save()
             finish()
@@ -655,6 +665,11 @@ public final class SessionController {
     /// Call when a closed block is to be changed. Closes any other block that is open and
     /// finishes the note being typed. Nil, and nothing changes, for an id that is not a
     /// handwriting block's. Reopening the block that is already open changes nothing.
+    ///
+    /// On a finished session the block's two checksums are taken away, and that is saved, before
+    /// the names are handed out: the app replaces the files before it reports them, and a
+    /// checksum must never sit beside a file that has changed, even if the app is closed in
+    /// between. Closing the block unchanged puts the same checksums back.
     public func reopenInk(id: String) -> InkFiles? {
         if let open = inkInFlight, open.itemId == id { return open.files }
         var found: InkFiles?
@@ -670,7 +685,12 @@ public final class SessionController {
             save()
         }
         ensureSubfolder(of: files.picture)
-        inkInFlight = InkInFlight(files: files, itemId: id, finishAfter: isFinished)
+        let wasFinished = isFinished
+        if wasFinished, let block = inkBlock(id: id) {
+            attempt { try timeline.setInk(id: id, strokes: block.strokes, endAt: block.endAt) }
+            save()
+        }
+        inkInFlight = InkInFlight(files: files, itemId: id, finishAfter: wasFinished)
         return files
     }
 
@@ -678,9 +698,10 @@ public final class SessionController {
     /// the latest of them ended. The files are written first, so the session never lists a stroke
     /// its files do not have.
     ///
-    /// The first report with a stroke puts the block on the page, at that stroke's time, and is
-    /// saved at once. So is any report in which a stroke has gone: the record of something erased
-    /// must not outlive the erasing. Added strokes are saved at most every two seconds.
+    /// The first report with a stroke puts the block on the page, at its earliest stroke's time.
+    /// Every report that changes anything is saved at once: the app already holds back how often
+    /// it writes the files, and a stroke that is in the files but not in the saved list would
+    /// come back, after the app was closed, with no place on the audio.
     public func inkWritten(_ marks: [InkMark], endedAt: Instant?) {
         guard var ink = inkInFlight else { return }
         let block = ink.itemId.flatMap { inkBlock(id: $0) }
@@ -691,35 +712,40 @@ public final class SessionController {
         }
         let listed = block?.strokes ?? []
         var strokes: [InkStroke] = []
-        var kept = 0
-        var firstNew: Moment?
+        // The earliest stroke of all, and the moment it began if the app could give one.
+        var earliest: (at: Instant, began: Moment?)?
         for mark in marks {
             switch mark {
             case .kept(let index):
                 guard listed.indices.contains(index) else { continue }
                 strokes.append(listed[index])
-                kept += 1
             case .new(let began, let bounds):
                 strokes.append(timeline.stroke(at: began, bounds: bounds))
-                if firstNew.map({ began.wall < $0.wall }) ?? true { firstNew = began }
+                if earliest.map({ began.wall < $0.at }) ?? true { earliest = (began.wall, began) }
             case .found(let at, let bounds):
                 strokes.append(InkStroke(at: at, spanId: nil, offsetMs: nil, bounds: bounds))
+                if earliest.map({ at < $0.at }) ?? true { earliest = (at, nil) }
             }
         }
         if let id = ink.itemId, let block {
             // Nothing changed: the block's files are as they were, and so are its checksums.
             guard strokes != listed || endedAt.map({ max($0, block.at) }) != block.endAt else { return }
             attempt { try timeline.setInk(id: id, strokes: strokes, endAt: endedAt) }
-            needsSave = true
-            if kept < listed.count || clock.now().host - lastSaveHost >= Self.typingSaveInterval {
-                save()
-            }
+            save()
         } else {
-            // A block is listed by a stroke made now. Until there is one, there is nothing to list.
-            guard let began = firstNew else { return }
+            // A block is listed by its first stroke. Until there is one, there is nothing to list.
+            guard let earliest else { return }
             do {
-                ink.itemId = try timeline.addInk(file: ink.files.picture, data: ink.files.data, strokes: strokes,
-                                                 endAt: endedAt, at: began)
+                if let began = earliest.began {
+                    ink.itemId = try timeline.addInk(file: ink.files.picture, data: ink.files.data, strokes: strokes,
+                                                     endAt: endedAt, at: began)
+                } else {
+                    // The app could give that stroke a time but no moment. The block is listed
+                    // all the same, at that time and with no place on the audio: its files hold
+                    // handwriting, and a block that is not listed is deleted when it closes.
+                    ink.itemId = try timeline.addInk(file: ink.files.picture, data: ink.files.data, strokes: strokes,
+                                                     endAt: endedAt, foundAt: earliest.at, utcOffset: clock.now().utcOffset)
+                }
                 inkInFlight = ink
             } catch {
                 notices.append(.couldNotSave(Self.plain(error)))
@@ -744,11 +770,23 @@ public final class SessionController {
     /// A block with no stroke left is taken off the page and its two files are deleted, so that
     /// erased handwriting cannot be shared or imported. This is the one case in which the app
     /// deletes a file of a session it is keeping. A session that was finished when the block was
-    /// opened is finished again, unless recording has started meanwhile.
+    /// opened is finished again, unless recording has started meanwhile; so is one whose clip
+    /// answered while the block was open.
     public func closeInk() {
         guard let ink = inkInFlight else { return }
         inkInFlight = nil
         let block = ink.itemId.flatMap { inkBlock(id: $0) }
+        if ink.owesFinish, !isRecording, clipInFlight == nil {
+            // The whole session was waiting for this block: every file gets its checksum now.
+            if block?.strokes.isEmpty ?? true {
+                if let id = ink.itemId, block != nil {
+                    attempt { try timeline.removeItem(id: id) }
+                }
+                Self.removeInkFiles(ink.files, in: folder)
+            }
+            finish()
+            return
+        }
         if let block, !block.strokes.isEmpty {
             if ink.finishAfter, !isRecording, !block.hasChecksums {
                 var sums: [String: String] = [:]
@@ -802,6 +840,8 @@ public final class SessionController {
             guard case .ink(let placement, let endAt, let file, _, let data, _, let listed) = item,
                   Manifest.isTidyRelativePath(data), Manifest.isTidyRelativePath(file),
                   let drawing = read(folder.url(forRelativePath: data)) else { continue }
+            // When the latest stroke still in the drawing ended, where the drawing can say.
+            let lastEnded = drawing.compactMap(\.ended).max()
             let strokes: [InkStroke] = InkMatch.marks(drawing: drawing, listed: listed).compactMap { mark in
                 switch mark {
                 case .kept(let index): return listed[index]
@@ -814,9 +854,10 @@ public final class SessionController {
                 removeInkFiles(InkFiles(picture: file, data: data), in: folder)
                 changed += 1
             } else if strokes != listed {
-                // The block ended no earlier than its latest stroke began.
+                // The block ends when its latest stroke ended; where the drawing cannot say, no
+                // earlier than that stroke began.
                 let latest = strokes.map(\.at).max() ?? placement.at
-                try timeline.setInk(id: placement.id, strokes: strokes, endAt: max(endAt ?? latest, latest))
+                try timeline.setInk(id: placement.id, strokes: strokes, endAt: lastEnded ?? max(endAt ?? latest, latest))
                 changed += 1
             }
         }
@@ -962,6 +1003,7 @@ public final class SessionController {
         // And it is no longer to be made complete when a clip's answer comes in, or a block is closed.
         clipInFlight?.finishAfter = false
         inkInFlight?.finishAfter = false
+        inkInFlight?.owesFinish = false
         attempt { _ = try timeline.startRecording(file: file, at: began ?? clock.now()) }
         interruptionReason = nil
         return true

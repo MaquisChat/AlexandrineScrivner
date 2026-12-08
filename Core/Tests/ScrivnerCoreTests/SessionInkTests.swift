@@ -177,19 +177,60 @@ final class SessionInkTests: XCTestCase {
         XCTAssertNotNil(c.openInkId)
     }
 
-    func testAddedStrokesAreSavedAtMostEveryTwoSeconds() throws {
+    func testEveryReportIsSavedAtOnce() throws {
+        // The app writes a block's files at most every two seconds. Once it has, the list of
+        // strokes is saved straight away: a stroke that is in the files but not in the saved list
+        // would come back, after the app was closed, with no place on the audio.
         let c = try start()
         try beginBlock(c)
         clock.advance(0.5)
         try add(c, y: 30)
-        XCTAssertEqual(inks(try onDisk(c)).first?.strokes.count, 1)       // not yet
-        clock.advance(2)
+        XCTAssertEqual(inks(try onDisk(c)).first?.strokes.count, 2)
+        clock.advance(0.1)
         try add(c, y: 60)
         XCTAssertEqual(inks(try onDisk(c)).first?.strokes.count, 3)
-        clock.advance(0.5)
-        try add(c, y: 90)
-        c.saveIfNeeded()                                                   // what the app's timer does
-        XCTAssertEqual(inks(try onDisk(c)).first?.strokes.count, 4)
+        XCTAssertEqual(try onDisk(c), c.manifest)
+    }
+
+    func testAFirstStrokeWithNoMomentStillListsTheBlockAtItsTime() throws {
+        // A stroke the app can give a time but no moment (it was in the drawing before this run
+        // knew of it). The block must still be listed: its files hold handwriting.
+        let c = try start()
+        clock.advance(5)
+        let files = c.prepareInk()
+        try write(c)
+        let at = clock.now().wall.adding(milliseconds: -300)
+        c.inkWritten([.found(at: at, bounds: [1, 2, 3, 4])], endedAt: at)
+        let block = try XCTUnwrap(inks(c).first)
+        XCTAssertEqual(block.placement.at, at)
+        XCTAssertEqual(block.placement.utcOffset, clock.now().utcOffset)
+        XCTAssertNil(block.placement.spanId)
+        XCTAssertNil(block.placement.offsetMs)
+        XCTAssertEqual(block.strokes, [InkStroke(at: at, spanId: nil, offsetMs: nil, bounds: [1, 2, 3, 4])])
+        XCTAssertEqual(inks(try onDisk(c)).count, 1)
+        // A stroke made later does not move the block.
+        clock.advance(1)
+        try add(c, y: 30)
+        XCTAssertEqual(inks(c)[0].placement.at, at)
+        c.closeInk()
+        XCTAssertTrue(exists(c, files.picture))
+        XCTAssertEqual(c.manifest.problems(finished: false), [])
+    }
+
+    func testAFirstReportListsTheBlockAtItsEarliestStroke() throws {
+        // Two strokes in the first report, the earlier with no moment: the block is listed at the
+        // earlier one, so that no stroke is before its block.
+        let c = try start()
+        clock.advance(5)
+        c.prepareInk()
+        try write(c)
+        let early = clock.now().wall.adding(milliseconds: -900)
+        c.inkWritten([stroke(40), .found(at: early, bounds: [1, 2, 3, 4])], endedAt: clock.now().wall)
+        let block = try XCTUnwrap(inks(c).first)
+        XCTAssertEqual(block.placement.at, early)
+        XCTAssertNil(block.placement.offsetMs)
+        XCTAssertEqual(block.strokes.map(\.offsetMs), [5_000, nil])
+        XCTAssertEqual(c.manifest.problems(finished: false), [])
     }
 
     func testErasingIsWrittenAtOnce() throws {
@@ -363,10 +404,10 @@ final class SessionInkTests: XCTestCase {
         XCTAssertTrue(c.isFinished)
         XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
 
-        // The first block, opened again: finished until something in it changes.
+        // The first block, opened again: its checksums go before a file is touched.
         let before = inks(c)[0].sha256
         XCTAssertNotNil(c.reopenInk(id: first))
-        XCTAssertTrue(c.isFinished)
+        XCTAssertFalse(c.isFinished)
         try add(c, y: 30)
         XCTAssertFalse(c.isFinished)
         XCTAssertNil(inks(c)[0].sha256)
@@ -390,6 +431,116 @@ final class SessionInkTests: XCTestCase {
         c.closeInk()
         XCTAssertEqual(c.manifest, before)
         XCTAssertTrue(c.isFinished)
+    }
+
+    func testReopeningABlockOnAFinishedSessionIsSavedAsUnfinishedBeforeAnythingIsWritten() throws {
+        // The app replaces a block's files before it reports them. If the session still read as
+        // finished on disk at that moment, a closed app would leave checksums beside changed files.
+        let c = try start()
+        try beginBlock(c)
+        let id = try XCTUnwrap(c.openInkId)
+        c.stop()
+        let before = c.manifest
+        XCTAssertNotNil(c.reopenInk(id: id))
+        let saved = try onDisk(c)
+        XCTAssertFalse(SessionCheck.isFinished(saved))
+        XCTAssertNil(inks(saved)[0].sha256)
+        XCTAssertNil(inks(saved)[0].dataSha256)
+        XCTAssertNotNil(saved.spans[0].sha256)                          // only the block's own two
+        // Closed again with nothing changed: finished again, with the same checksums as before.
+        c.closeInk()
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(c.manifest, before)
+        XCTAssertEqual(try onDisk(c), before)
+    }
+
+    func testEmptyingABlockOnAFinishedSessionLeavesItFinished() throws {
+        let c = try start()
+        try beginBlock(c)
+        let id = try XCTUnwrap(c.openInkId)
+        c.stop()
+        let files = try XCTUnwrap(c.reopenInk(id: id))
+        try write(c, "emptied")
+        c.inkWritten([], endedAt: nil)
+        c.closeInk()
+        XCTAssertEqual(inks(c).count, 0)
+        XCTAssertFalse(exists(c, files.picture))
+        XCTAssertFalse(exists(c, files.data))
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
+    }
+
+    func testAClipAnsweredWhileABlockIsOpenFinishesTheSessionWhenTheBlockCloses() throws {
+        // On a stopped session: a clip, handwriting beside it, and the clip ends first. The
+        // session is not given its checksums while the block's files can still change.
+        let c = try start()
+        c.stop()
+        XCTAssertTrue(c.isFinished)
+        let request = try XCTUnwrap(c.prepareClip())
+        try Data("clip".utf8).write(to: request.url)
+        c.clipStarted(request)
+        try beginBlock(c)
+        c.clipEnded(request, by: .user, fileLengthMs: 3_000)
+        XCTAssertFalse(c.isFinished)
+        XCTAssertNil(inks(c)[0].sha256)
+        clock.advance(1)
+        try add(c, y: 30)
+        c.closeInk()
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
+        XCTAssertEqual(try onDisk(c), c.manifest)
+
+        // Stop during a clip, then handwriting before the camera has answered.
+        clock.advance(120)
+        let d = try start(title: "Second visit")
+        let second = try XCTUnwrap(d.prepareClip())
+        try Data("clip".utf8).write(to: second.url)
+        d.clipStarted(second)
+        d.stop()
+        try beginBlock(d)
+        d.clipEnded(second, by: .stop, fileLengthMs: 2_000)
+        XCTAssertFalse(d.isFinished)
+        d.closeInk()
+        XCTAssertTrue(d.isFinished)
+        XCTAssertEqual(SessionCheck.folder(d.folder).findings, [])
+    }
+
+    func testAClipAnsweredWhileABlockIsOpenDoesNotFinishASessionThatIsRecordingAgain() throws {
+        let c = try start()
+        c.stop()
+        let request = try XCTUnwrap(c.prepareClip())
+        try Data("clip".utf8).write(to: request.url)
+        c.clipStarted(request)
+        try beginBlock(c)
+        c.clipEnded(request, by: .user, fileLengthMs: 3_000)
+        c.resume()
+        c.closeInk()
+        XCTAssertFalse(c.isFinished)
+        c.stop()
+        XCTAssertTrue(c.isFinished)
+    }
+
+    func testClosingTwiceDoesNothingTheSecondTime() throws {
+        let c = try start()
+        try beginBlock(c)
+        c.closeInk()
+        let after = c.manifest
+        c.closeInk()
+        XCTAssertEqual(c.manifest, after)
+        XCTAssertNil(c.openInkFiles)
+    }
+
+    func testStopWhilePausedClosesTheBlock() throws {
+        let c = try start()
+        try beginBlock(c)
+        c.pause()
+        clock.advance(3)
+        try add(c, y: 30)
+        c.stop()
+        XCTAssertNil(c.openInkFiles)
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(inks(c)[0].strokes.count, 2)
+        XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
     }
 
     func testClosedAppWithABlockOpenOnAFinishedSessionReadsAsNotFinished() throws {
@@ -555,14 +706,15 @@ final class SessionInkTests: XCTestCase {
         // heard of; the second listed stroke had been erased.
         let later = try reopen(first.folder) { url in
             XCTAssertEqual(url.lastPathComponent, "ink-0001.drawing")
-            return [InkFound(at: a.adding(milliseconds: 1), bounds: [10, 0, 100, 20]), InkFound(at: c, bounds: [10, 60, 80, 20])]
+            return [InkFound(at: a.adding(milliseconds: 1), bounds: [10, 0, 100, 20], ended: a.adding(milliseconds: 700)),
+                    InkFound(at: c, bounds: [10, 60, 80, 20], ended: c.adding(milliseconds: 450))]
         }
         let block = try XCTUnwrap(inks(later).first)
         XCTAssertEqual(block.strokes.map(\.at), [a, c])
         XCTAssertEqual(block.strokes.map(\.offsetMs), [5_000, nil])
         XCTAssertEqual(block.strokes.map(\.spanId), [later.manifest.spans[0].id, nil])
         XCTAssertEqual(block.strokes[1].bounds, [10, 60, 80, 20])
-        XCTAssertGreaterThanOrEqual(try XCTUnwrap(block.endAt), c)
+        XCTAssertEqual(block.endAt, c.adding(milliseconds: 450))       // when the latest stroke still there ended
         XCTAssertTrue(later.notices.contains(.inkRepaired(1)), "\(later.notices)")
         XCTAssertEqual(later.manifest.problems(finished: true), [])
         XCTAssertEqual(try onDisk(later), later.manifest)
@@ -664,10 +816,37 @@ final class SessionInkTests: XCTestCase {
         clock.advance(12)
         let began = clock.now()
         let own = began.wall.adding(milliseconds: -40)       // the drawing's own start time for the stroke
-        let marks = InkMatch.marks(drawing: [InkFound(at: own, bounds: [1, 2, 3, 4])], listed: []) { index in
-            index == 0 ? began : nil
+        let marks = InkMatch.marks(drawing: [InkFound(at: own, bounds: [1, 2, 3, 4])], listed: []) { stroke in
+            stroke.at == own ? began : nil
         }
         XCTAssertEqual(marks, [.new(began: Moment(host: began.host, wall: own, utcOffset: began.utcOffset, timeZone: began.timeZone),
                                     bounds: [1, 2, 3, 4])])
+    }
+
+    func testAMomentForAnEarlierInstantIsWorkedOutFromTheTwoClocksReadTogether() {
+        // The drawing gives each stroke its own start time. Read against both clocks now, that
+        // says when on the steady clock the stroke began, and so where it falls on the audio.
+        clock.advance(20)
+        let now = clock.now()
+        let stroke = now.wall.adding(milliseconds: -1_250)
+        let began = Moment.earlier(at: stroke, readingNow: now)
+        XCTAssertEqual(began.wall, stroke)
+        XCTAssertEqual(began.host, now.host - 1.25, accuracy: 0.0005)
+        XCTAssertEqual(began.utcOffset, now.utcOffset)
+        XCTAssertEqual(began.timeZone, now.timeZone)
+        // A time that is not earlier (the clocks disagree by a hair) is taken to be now.
+        XCTAssertEqual(Moment.earlier(at: now.wall.adding(milliseconds: 3), readingNow: now).host, now.host, accuracy: 0.0005)
+    }
+
+    func testAStrokePlacedFromTheTwoClocksFallsWhereItBeganOnTheAudio() throws {
+        let c = try start()
+        clock.advance(10)
+        c.prepareInk()
+        try write(c)
+        // Reported 1.5 s after it began.
+        let began = Moment.earlier(at: clock.now().wall.adding(milliseconds: -1_500), readingNow: clock.now())
+        c.inkWritten([.new(began: began, bounds: [0, 0, 10, 10])], endedAt: clock.now().wall)
+        XCTAssertEqual(inks(c)[0].placement.offsetMs, 8_500)
+        XCTAssertEqual(inks(c)[0].strokes[0].offsetMs, 8_500)
     }
 }

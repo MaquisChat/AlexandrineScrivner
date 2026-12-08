@@ -108,7 +108,7 @@ public struct InkStroke: Equatable, Sendable {
     /// so each stroke says for itself which span it is on. Nil when nothing was recording.
     public var spanId: String?
     public var offsetMs: Int?
-    /// x, y, width, height on the page.
+    /// x, y, width, height, in points on the block's own canvas, from its top-left corner.
     public var bounds: [Double]
 
     public init(at: Instant, spanId: String?, offsetMs: Int?, bounds: [Double]) {
