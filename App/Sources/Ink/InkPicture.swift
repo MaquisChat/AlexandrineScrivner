@@ -93,8 +93,9 @@ enum InkPicture {
         }
         for (data, target) in contents {
             let staging = FileManager.default.temporaryDirectory.appendingPathComponent("ink-" + UUID().uuidString)
-            try data.write(to: staging)
+            // Listed before it is written: a write that fails part-way leaves a file, and it must go too.
             staged.append((staging, target))
+            try data.write(to: staging)
         }
         for pair in staged {
             guard rename(pair.from.path, pair.to.path) == 0 else { throw InkModel.CouldNotWrite() }

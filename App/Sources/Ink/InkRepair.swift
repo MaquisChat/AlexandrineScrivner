@@ -41,14 +41,17 @@ enum InkRepair {
                (try? SHA256Hex.ofFile(at: pictureURL)) == sha256, (try? SHA256Hex.ofFile(at: dataURL)) == dataSha256 {
                 continue
             }
-            guard let drawing = InkPicture.drawing(at: dataURL), !drawing.strokes.isEmpty,
-                  let picture = InkPicture.png(of: drawing, at: placement.at, offset: placement.utcOffset) else { continue }
+            guard let drawing = InkPicture.drawing(at: dataURL), !drawing.strokes.isEmpty else { continue }
+            guard let picture = InkPicture.png(of: drawing, at: placement.at, offset: placement.utcOffset) else {
+                Trace.note("ink: the picture " + file + " could not be drawn again")
+                continue
+            }
             do {
                 // In one step: there is never a moment when the picture is missing or half written.
                 try InkPicture.replace([(picture, pictureURL)])
                 Trace.note("ink: drew the picture " + file + " again from its drawing (\(drawing.strokes.count) strokes)")
             } catch {
-                Trace.note("ink: the picture " + file + " could not be drawn again")
+                Trace.note("ink: the picture " + file + " was drawn again but could not be put in place")
             }
         }
     }
