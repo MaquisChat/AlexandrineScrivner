@@ -20,9 +20,10 @@ concurrency:
 
 jobs:
   # What this run covers. A line "Walks: test3AWholeSession test4LargestTextInTheDark" in the
-  # newest commit's message limits the run to those walks, on the faster Mac only, and skips the
-  # compile checks: that saves time while one screen is being worked on. Without such a line
-  # everything runs, on both kinds of Mac.
+  # newest commit's message limits the run to those walks and skips the compile checks: that
+  # saves time while one screen is being worked on. Without such a line everything runs. Either
+  # way both kinds of Mac are asked for, because on some days one kind has no machine to give;
+  # whichever answers first is enough to carry on with.
   scope:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -37,12 +38,11 @@ jobs:
           walks="$(git log -1 --pretty=%B | sed -n 's/^Walks:[[:space:]]*//p' | head -1 | tr -cd 'A-Za-z0-9 ')"
           echo "walks=$walks" >> "$GITHUB_OUTPUT"
           if [ -n "$walks" ]; then
-            echo "Only these walks, on the faster Mac: $walks"
-            echo 'machines=["macos-latest"]' >> "$GITHUB_OUTPUT"
+            echo "Only these walks: $walks"
           else
-            echo "Everything, on both kinds of Mac"
-            echo 'machines=["macos-15-intel","macos-latest"]' >> "$GITHUB_OUTPUT"
+            echo "Everything"
           fi
+          echo 'machines=["macos-15-intel","macos-latest"]' >> "$GITHUB_OUTPUT"
 
   mac-build:
     needs: scope

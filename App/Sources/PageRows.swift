@@ -8,6 +8,7 @@ struct MarginRow: View {
     let row: PageRow
     @ObservedObject var session: SessionModel
     let onEdit: (PageRow) -> Void
+    let onPlay: (PageRow) -> Void
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
@@ -42,7 +43,7 @@ struct MarginRow: View {
     private var content: some View {
         switch row.content {
         case .marker(let text):
-            MarkerLine(text: text)
+            MarkerLine(text: text, type: row.markerType)
         case .text(let text, let edited):
             NoteText(text: text, edited: edited, size: 18) { onEdit(row) }
         case .photo(let file):
@@ -52,9 +53,7 @@ struct MarginRow: View {
                 .accessibilityLabel("Photo taken at \(row.time)")
                 .accessibilityIdentifier("photo-row")
         case .video(_, let length, let note):
-            Label([length, note].compactMap { $0 }.joined(separator: ", "), systemImage: "video")
-                .font(Theme.ui(13))
-                .foregroundStyle(Theme.secondary)
+            ClipRow(row: row, length: length, note: note) { onPlay(row) }
         case .ink:
             Label("Handwriting", systemImage: "pencil.tip")
                 .font(Theme.ui(13))
@@ -97,9 +96,15 @@ struct NoteText: View {
 /// A line the recorder wrote itself: "Recording started · local time, UTC+5:45".
 struct MarkerLine: View {
     let text: String
+    let type: MarkerType?
 
+    /// Lines about the recording itself are drawn in the recording red with a dot. Lines about
+    /// location, or about a clip that ended, are not: the audio carried on through those.
     private var isAboutRecording: Bool {
-        !text.hasPrefix("Location")
+        switch type {
+        case .recordingStarted?, .paused?, .resumed?, .stopped?, .interrupted?: return true
+        case .locationOff?, .locationOn?, .clipEnded?, nil: return false
+        }
     }
 
     var body: some View {

@@ -1,0 +1,274 @@
+import AVFoundation
+import CoreMedia
+import CoreVideo
+import ScrivnerCore
+import UIKit
+
+/// A video camera for where there is none to use yet: the simulator, the UI walkthrough, and this
+/// stage of the app. It writes a real, small `.mov` as the clip goes on: one drawn frame a second
+/// that says what it is and the time, a silent sound track when the clip may have sound and none
+/// when it may not, and the same time, device and place inside the file that a real clip will
+/// carry. The file is written in pieces, so that what is on disk can still be read if the app is
+/// closed in the middle of a clip. Stage 1c replaces it with the camera.
+@MainActor
+final class StandInVideo {
+    struct CouldNotWrite: Error {}
+
+    /// Called if the clip stops by itself. A real camera does that when it fails or the storage
+    /// fills; this one does it two seconds in, when the walkthrough asks it to.
+    var onStopped: (() -> Void)?
+
+    private static let width = 320
+    private static let height = 240
+    private static let soundRate = 8_000.0
+
+    private let breaksItself: Bool
+    private var writer: AVAssetWriter?
+    private var picture: AVAssetWriterInput?
+    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var sound: AVAssetWriterInput?
+    private var soundFormat: CMAudioFormatDescription?
+    private var url: URL?
+    private var style: ClockStyle = .twentyFourHour
+    private var timer: Timer?
+    /// On the device's own running clock, which is what the clip's length is measured by.
+    private var startedAt: TimeInterval = 0
+    private var lastFrameAt: Double = -1
+    private var soundWrittenUntil: Double = 0
+
+    init(breaksItself: Bool = false) {
+        self.breaksItself = breaksItself
+    }
+
+    /// Creates the file and begins writing at once, so the file's own times are the clip's.
+    func start(_ request: ClipRequest, style: ClockStyle) throws {
+        try? FileManager.default.removeItem(at: request.url)
+        let writer = try AVAssetWriter(outputURL: request.url, fileType: .mov)
+        writer.movieFragmentInterval = CMTime(value: 1, timescale: 1)
+        writer.metadata = Self.metadata(for: request)
+
+        let picture = AVAssetWriterInput(mediaType: .video, outputSettings: [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Self.width,
+            AVVideoHeightKey: Self.height,
+        ])
+        picture.expectsMediaDataInRealTime = true
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: picture, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Self.width,
+            kCVPixelBufferHeightKey as String: Self.height,
+        ])
+        guard writer.canAdd(picture) else { throw CouldNotWrite() }
+        writer.add(picture)
+
+        // Sound only for a clip that may have it. A clip made while recording is paused gets no
+        // sound track at all: the checker treats one as a fault.
+        if request.sound, let format = Self.silenceFormat() {
+            let sound = AVAssetWriterInput(mediaType: .audio, outputSettings: nil, sourceFormatHint: format)
+            sound.expectsMediaDataInRealTime = true
+            if writer.canAdd(sound) {
+                writer.add(sound)
+                self.sound = sound
+                soundFormat = format
+            }
+        }
+
+        guard writer.startWriting() else { throw writer.error ?? CouldNotWrite() }
+        writer.startSession(atSourceTime: .zero)
+
+        self.writer = writer
+        self.picture = picture
+        self.adaptor = adaptor
+        self.style = style
+        url = request.url
+        startedAt = ProcessInfo.processInfo.systemUptime
+        lastFrameAt = -1
+        soundWrittenUntil = 0
+        writeUpTo(0)
+
+        let timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    /// Completes the file. Returns its length in milliseconds. Throws if it could not be completed.
+    func finish() async throws -> Int? {
+        timer?.invalidate()
+        timer = nil
+        guard let writer, let picture, let url else { throw CouldNotWrite() }
+        let elapsed = max(0.5, max(lastFrameAt + 0.1, ProcessInfo.processInfo.systemUptime - startedAt))
+        writeUpTo(elapsed)
+        picture.markAsFinished()
+        sound?.markAsFinished()
+        writer.endSession(atSourceTime: CMTime(seconds: elapsed, preferredTimescale: 600))
+        await writer.finishWriting()
+        self.writer = nil
+        self.picture = nil
+        adaptor = nil
+        sound = nil
+        guard writer.status == .completed else { throw writer.error ?? CouldNotWrite() }
+        return Self.length(of: url) ?? Int((elapsed * 1000).rounded())
+    }
+
+    /// A video file's own length in milliseconds, or nil if it cannot be read or has none.
+    nonisolated static func length(of url: URL) -> Int? {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        let seconds = CMTimeGetSeconds(asset.duration)
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        return Int((seconds * 1000).rounded())
+    }
+
+    // MARK: - Inside
+
+    private func tick() {
+        guard let writer, writer.status == .writing else {
+            // The writer has failed under us: say so once.
+            stopByItself()
+            return
+        }
+        let elapsed = ProcessInfo.processInfo.systemUptime - startedAt
+        if breaksItself && elapsed >= 2 {
+            stopByItself()
+            return
+        }
+        writeUpTo(elapsed)
+    }
+
+    /// The camera has stopped without being asked. What it wrote is finished off and kept.
+    private func stopByItself() {
+        guard timer != nil else { return }
+        Task {
+            _ = try? await self.finish()
+            self.onStopped?()
+        }
+    }
+
+    /// One more frame, and silence up to the same moment.
+    private func writeUpTo(_ seconds: Double) {
+        guard let picture, let adaptor, seconds > lastFrameAt else { return }
+        if picture.isReadyForMoreMediaData, let frame = frame(at: seconds) {
+            if adaptor.append(frame, withPresentationTime: CMTime(seconds: seconds, preferredTimescale: 600)) {
+                lastFrameAt = seconds
+            }
+        }
+        if let sound, let soundFormat, sound.isReadyForMoreMediaData, seconds > soundWrittenUntil,
+           let silence = Self.silence(from: soundWrittenUntil, to: seconds, format: soundFormat) {
+            if sound.append(silence) {
+                soundWrittenUntil = seconds
+            }
+        }
+    }
+
+    /// A drawn picture that says what it is, the clock time, and how far into the clip it is.
+    private func frame(at seconds: Double) -> CVPixelBuffer? {
+        var made: CVPixelBuffer?
+        let attributes: [CFString: Any] = [
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferCGBitmapContextCompatibilityKey: true,
+        ]
+        guard CVPixelBufferCreate(kCFAllocatorDefault, Self.width, Self.height, kCVPixelFormatType_32BGRA,
+                                  attributes as CFDictionary, &made) == kCVReturnSuccess, let buffer = made else { return nil }
+        CVPixelBufferLockBaseAddress(buffer, [])
+        defer { CVPixelBufferUnlockBaseAddress(buffer, []) }
+        guard let context = CGContext(data: CVPixelBufferGetBaseAddress(buffer), width: Self.width, height: Self.height,
+                                      bitsPerComponent: 8, bytesPerRow: CVPixelBufferGetBytesPerRow(buffer),
+                                      space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else {
+            return nil
+        }
+        // UIKit draws from the top left; a bitmap's own origin is at the bottom left.
+        context.translateBy(x: 0, y: CGFloat(Self.height))
+        context.scaleBy(x: 1, y: -1)
+        UIGraphicsPushContext(context)
+        defer { UIGraphicsPopContext() }
+        UIColor(red: 0.29, green: 0.42, blue: 0.54, alpha: 1).setFill()
+        context.fill(CGRect(x: 0, y: 0, width: Self.width, height: Self.height))
+        let now = Date()
+        let zone = TimeZone.current
+        let clock = Wording.clock(Instant(date: now), offset: UTCOffset(seconds: zone.secondsFromGMT(for: now)), style: style)
+        ("Stand-in video" as NSString).draw(at: CGPoint(x: 24, y: 84), withAttributes: [
+            .font: UIFont.systemFont(ofSize: 30, weight: .semibold), .foregroundColor: UIColor.white,
+        ])
+        ("\(clock) · \(Wording.length(milliseconds: Int(seconds * 1000)))" as NSString).draw(at: CGPoint(x: 24, y: 126), withAttributes: [
+            .font: UIFont.systemFont(ofSize: 22, weight: .regular), .foregroundColor: UIColor.white,
+        ])
+        return buffer
+    }
+
+    /// Plain 16-bit sound, one channel: silence costs nothing to write this way.
+    private static func silenceFormat() -> CMAudioFormatDescription? {
+        var description = AudioStreamBasicDescription(
+            mSampleRate: soundRate, mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 2, mFramesPerPacket: 1, mBytesPerFrame: 2, mChannelsPerFrame: 1, mBitsPerChannel: 16, mReserved: 0)
+        var format: CMAudioFormatDescription?
+        let status = CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &description, layoutSize: 0, layout: nil,
+                                                    magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+        return status == noErr ? format : nil
+    }
+
+    private static func silence(from start: Double, to end: Double, format: CMAudioFormatDescription) -> CMSampleBuffer? {
+        let frames = Int(((end - start) * soundRate).rounded())
+        guard frames > 0 else { return nil }
+        let bytes = frames * 2
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: bytes,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: bytes, flags: kCMBlockBufferAssureMemoryNowFlag,
+                                                 blockBufferOut: &block) == kCMBlockBufferNoErr, let block else { return nil }
+        guard CMBlockBufferFillDataBytes(with: 0, blockBuffer: block, offsetIntoDestination: 0, dataLength: bytes) == kCMBlockBufferNoErr else {
+            return nil
+        }
+        var sample: CMSampleBuffer?
+        let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: frames,
+            presentationTimeStamp: CMTime(seconds: start, preferredTimescale: CMTimeScale(soundRate)),
+            packetDescriptions: nil, sampleBufferOut: &sample)
+        return status == noErr ? sample : nil
+    }
+
+    /// What is written inside the file: the tags an iPhone's own camera writes (design spec 6.3).
+    /// The file's own header time is set by the system when writing begins.
+    private static func metadata(for request: ClipRequest) -> [AVMetadataItem] {
+        func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
+            let item = AVMutableMetadataItem()
+            item.identifier = identifier
+            item.dataType = kCMMetadataBaseDataType_UTF8 as String
+            item.value = value as NSString
+            return item
+        }
+        var items = [
+            item(.quickTimeMetadataCreationDate, creationDate(request.moment)),
+            item(.quickTimeMetadataMake, "Apple"),
+            item(.quickTimeMetadataModel, ThisDevice.model),
+        ]
+        if let place = request.place {
+            items.append(item(.quickTimeMetadataLocationISO6709, iso6709(place)))
+        }
+        return items
+    }
+
+    /// Local time with its offset, the way Apple writes it: `2026-11-23T10:49:20+0545`.
+    static func creationDate(_ moment: Moment) -> String {
+        let local = LocalClock(moment.wall, offset: moment.utcOffset)
+        func two(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+        let magnitude = abs(moment.utcOffset.seconds)
+        let offset = (moment.utcOffset.seconds < 0 ? "-" : "+") + two(magnitude / 3600) + two((magnitude % 3600) / 60)
+        return "\(local.year)-\(two(local.month))-\(two(local.day))T\(two(local.hour)):\(two(local.minute)):\(two(local.second))\(offset)"
+    }
+
+    /// A place the way Apple writes it: `+27.7046+085.3076+1300.000/`.
+    static func iso6709(_ place: GeoPoint) -> String {
+        func signed(_ value: Double, whole: Int, decimals: Int) -> String {
+            let text = String(format: "%0\(whole + decimals + 1).\(decimals)f", abs(value))
+            return (value < 0 ? "-" : "+") + text
+        }
+        var text = signed(place.lat, whole: 2, decimals: 4) + signed(place.lon, whole: 3, decimals: 4)
+        if let altitude = place.alt {
+            text += signed(altitude, whole: 1, decimals: 3)
+        }
+        return text + "/"
+    }
+}

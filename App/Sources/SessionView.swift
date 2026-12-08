@@ -1,5 +1,6 @@
 import ScrivnerCore
 import SwiftUI
+import UIKit
 
 /// What a layout can ask the session screen to do.
 struct SessionActions {
@@ -10,6 +11,10 @@ struct SessionActions {
     let toggleLocation: () -> Void
     let details: () -> Void
     let edit: (PageRow) -> Void
+    /// The Video button: starts a clip, or ends the one that is recording.
+    let video: () -> Void
+    /// Plays a finished clip.
+    let play: (PageRow) -> Void
 }
 
 /// A note being changed.
@@ -34,12 +39,19 @@ struct SessionView: View {
     @State private var confirmingLocation = false
     @State private var showingDetails = false
     @State private var editing: NoteEdit?
+    @State private var playing: ClipToPlay?
+    /// Where the page is written, as the layout in use reports it; the camera tile stays inside it.
+    @State private var writingArea: CGRect = .zero
+    /// Where the camera tile is, as a unit point inside the writing area. It starts top right.
+    @State private var tileAnchor = UnitPoint(x: 1, y: 0)
+    @State private var tileDragStart: CGPoint?
 
     private let cover = BlankCover()
 
     var body: some View {
         ZStack {
             page
+            cameraTile
             if covered {
                 cover.body(dismiss: { uncover() })
             } else if scenePhase != .active {
@@ -47,9 +59,18 @@ struct SessionView: View {
                 PrivacyShade()
             }
         }
+        .coordinateSpace(name: "session")
+        .onPreferenceChange(WritingAreaKey.self) { writingArea = $0 }
         .statusBarHidden(covered)
         .persistentSystemOverlays(covered ? .hidden : .automatic)
         .background(shortcuts)
+        .onChange(of: session.notices) { old, new in
+            // A clip that ended or broke without being asked is also said aloud, for an owner who
+            // is not looking at the top of the screen.
+            for notice in new.dropFirst(old.count) where notice.isAboutAClip {
+                UIAccessibility.post(notification: .announcement, argument: notice.text)
+            }
+        }
         .onAppear {
             if session.isNew {
                 session.isNew = false
@@ -63,10 +84,13 @@ struct SessionView: View {
         }
         .confirmationDialog("Stop this session?", isPresented: $confirmingStop, titleVisibility: .visible) {
             Button("Stop session") {
-                session.stop()
-                // If it could not be finished, stay here, where the reason is shown.
-                if session.isFinished {
-                    model.closeSession()
+                Task {
+                    // The audio stops at once; a clip that is recording is then finished off.
+                    await session.stop()
+                    // If it could not be finished, stay here, where the reason is shown.
+                    if session.isFinished {
+                        model.closeSession()
+                    }
                 }
             }
             .accessibilityIdentifier("confirm-stop")
@@ -80,11 +104,15 @@ struct SessionView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(session.isLocationOn
-                ? "Nothing from now on will carry a place. Places already saved in this session stay where they are."
-                : "From now on, each photo will carry the place it was taken. This cannot be taken out of a photo afterwards.")
+                ? "Nothing new from now on will carry a place. Places already saved in this session stay where they are."
+                    + (session.isClipRecording ? " The video clip being recorded now keeps the place it began with, if it had one." : "")
+                : "From now on, each photo and video clip will carry the place it was taken. This cannot be taken out of a photo or clip afterwards.")
         }
         .sheet(isPresented: $showingDetails) {
             SessionDetails(session: session)
+        }
+        .sheet(item: $playing) { clip in
+            ClipPlayer(clip: clip)
         }
         .sheet(item: $editing) { note in
             NoteEditor(note: note) { text in
@@ -126,7 +154,34 @@ struct SessionView: View {
                 if case .text(let text, _) = row.content {
                     editing = NoteEdit(id: row.id, text: text)
                 }
+            },
+            video: { session.toggleClip() },
+            play: { row in
+                if case .video(let file, _, _) = row.content, !row.isStillRecording {
+                    playing = ClipToPlay(id: row.id, url: session.url(for: file))
+                }
             })
+    }
+
+    /// The camera tile, while a clip records: over the page, under the cover and the shade.
+    @ViewBuilder
+    private var cameraTile: some View {
+        if let counter = session.clipCounter, writingArea != .zero {
+            CameraTile(counter: counter, soundIsLive: session.clipSoundIsLive, size: CameraTile.size(in: writingArea))
+                .gesture(DragGesture(coordinateSpace: .named("session"))
+                    .onChanged { drag in
+                        let start = tileDragStart ?? CameraTile.centre(for: tileAnchor, in: writingArea)
+                        tileDragStart = start
+                        tileAnchor = CameraTile.anchor(
+                            forCentre: CGPoint(x: start.x + drag.translation.width, y: start.y + drag.translation.height),
+                            in: writingArea)
+                    }
+                    .onEnded { _ in tileDragStart = nil })
+                .position(CameraTile.centre(for: tileAnchor, in: writingArea))
+                // While covered it takes no touches and is not read out, like the page under it.
+                .allowsHitTesting(!covered)
+                .accessibilityHidden(covered)
+        }
     }
 
     private func hide() {

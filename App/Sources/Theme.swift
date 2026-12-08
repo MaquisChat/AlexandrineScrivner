@@ -69,7 +69,7 @@ enum Theme {
 /// This version's microphone, camera and location are stand-ins. While that is so, every screen says so.
 enum Trial {
     static let isStandIn = true
-    static let line = "Trial version. No sound is recorded, photos are stand-ins and nothing is located. Do not use it for a real interview."
+    static let line = "Trial version. No sound is recorded, photos and video clips are stand-ins and nothing is located. Do not use it for a real interview."
 }
 
 /// The line that says this is the trial version. Stage 1c removes it together with the stand-ins.

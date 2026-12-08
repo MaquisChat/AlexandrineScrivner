@@ -82,13 +82,83 @@ final class WalkthroughTests: XCTestCase {
     /// What the recorder says it is doing, in lower case ("recording", "paused", "stopped").
     /// The margin layout says it in words of its own; the plain layout says it on its pill.
     private var recorderState: String {
+        (recorderWords.components(separatedBy: " · ").first ?? "").lowercased()
+    }
+
+    /// Everything the recorder says: its state and, while a clip records, whether the clip has
+    /// sound ("Recording · with video", "Paused · video without sound").
+    private var recorderWords: String {
         let word = element("recorder-state")
         if word.exists {
-            return word.label.lowercased()
+            return word.label
         }
         let pause = button("pause-resume")
         let pill = pause.exists ? ((pause.value as? String) ?? "") : ""
-        return (pill.components(separatedBy: ",").first ?? "").lowercased()
+        return pill.components(separatedBy: ",").first ?? ""
+    }
+
+    // MARK: - Helpers for video clips
+
+    /// How long the clip being recorded has run, in seconds, as the camera tile says it.
+    private var clipSeconds: Int? {
+        let tile = element("camera-tile")
+        guard tile.exists else { return nil }
+        let label = tile.label
+        guard let found = label.range(of: "recording [0-9]+:[0-9][0-9]", options: .regularExpression) else { return nil }
+        let parts = label[found].dropFirst("recording ".count).split(separator: ":")
+        guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]) else { return nil }
+        return minutes * 60 + seconds
+    }
+
+    /// Waits until the clip being recorded has run for at least this long.
+    private func clipHasRun(_ seconds: Int) -> Bool {
+        eventually(within: 90) { (self.clipSeconds ?? -1) >= seconds }
+    }
+
+    /// The clip rows on screen whose label contains the words.
+    private func clipRows(saying words: String) -> XCUIElementQuery {
+        app.descendants(matching: .any).matching(identifier: "clip-row")
+            .matching(NSPredicate(format: "label CONTAINS %@", words))
+    }
+
+    /// A clip row's length in seconds, read from its value ("0:48"). Nil when it has none.
+    private func lengthInSeconds(_ row: XCUIElement) -> Int? {
+        guard row.exists, let value = row.value as? String,
+              value.range(of: "^[0-9]+:[0-9][0-9]$", options: .regularExpression) != nil else { return nil }
+        let parts = value.split(separator: ":")
+        guard parts.count == 2, let minutes = Int(parts[0]), let seconds = Int(parts[1]) else { return nil }
+        return minutes * 60 + seconds
+    }
+
+    private func frame(_ identifier: String) -> CGRect {
+        let found = element(identifier)
+        return found.exists ? found.frame : .zero
+    }
+
+    /// The camera tile is on screen and lies over none of these.
+    private func tileIsClear(of identifiers: [String]) -> Bool {
+        let tile = frame("camera-tile")
+        guard tile != .zero else { return false }
+        return !identifiers.contains { identifier in
+            let other = frame(identifier)
+            return other != .zero && tile.intersects(other)
+        }
+    }
+
+    /// The top of the keyboard, or the foot of the screen when no keyboard is showing.
+    private var keyboardTop: CGFloat {
+        let keyboard = app.keyboards.firstMatch
+        return keyboard.exists ? keyboard.frame.minY : app.frame.maxY
+    }
+
+    /// Starts a new session from the list, in whichever layout was last used, and makes sure the
+    /// margin layout is the one showing.
+    private func startSessionInTheMarginLayout() {
+        press(button("new-session"), "new-session")
+        if !element("recorder-state").waitForExistence(timeout: 30) {
+            press(button("layout-switch"), "layout-switch")
+        }
+        XCTAssertTrue(element("recorder-state").waitForExistence(timeout: 90), "the session did not open")
     }
 
     private func hasKeyboard(_ element: XCUIElement) -> Bool {
@@ -207,6 +277,8 @@ final class WalkthroughTests: XCTestCase {
 
     /// The list when empty, settings, and a session started with location off; then deleting it.
     func test1ListSettingsAndDeleting() {
+        // This walk's camera stops by itself two seconds into a clip, to show what the owner is told.
+        app.launchArguments = ["-uiTesting", "-resetSessions", "-uiTestingClipBreaks"]
         launch()
         XCTAssertTrue(app.staticTexts["No sessions yet"].exists)
         XCTAssertTrue(element("trial-banner").exists, "the list says this version records nothing real")
@@ -234,6 +306,18 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(noteFieldTakesKeyboard(), "a new session opens ready to be typed into")
         shot("untitled-session")
         write("A short session.")
+
+        // A clip whose camera fails: the tile goes, the button is "Record video" again, and both the
+        // page and a notice say what happened.
+        press(button("video"), "video")
+        XCTAssertTrue(eventually { self.words(self.button("video")) == "Stop clip" }, "the clip did not start")
+        XCTAssertTrue(eventually { !self.element("camera-tile").exists && self.words(self.button("video")) == "Record video" },
+                      "a clip that stops by itself must not go on looking as if it records")
+        XCTAssertTrue(marker("Video clip ended: an interruption").waitForExistence(timeout: 60))
+        XCTAssertTrue(eventually { self.words(self.element("notice")).contains("stopped because of a problem") })
+        XCTAssertTrue(clipRows(saying: "ended by an interruption").firstMatch.exists, "what was recorded is kept")
+        shot("clip-that-broke")
+        press(button("dismiss-notice"), "dismiss-notice")
         stopSession()
 
         let row = button("session-row")
@@ -423,6 +507,12 @@ final class WalkthroughTests: XCTestCase {
         press(button("pause-resume"), "pause-resume")
         XCTAssertEqual(recorderState, "recording")
 
+        // One short clip, so that the next walk reads a session with a clip in it.
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(2), "the clip did not start")
+        press(button("video"), "video")
+        XCTAssertTrue(eventually { self.clipRows(saying: "Video clip made").count == 1 }, "the clip did not finish")
+
         // Stopped from the plain layout. The layout stays as chosen.
         stopSession()
         XCTAssertTrue(button("session-row").waitForExistence(timeout: 60))
@@ -445,19 +535,202 @@ final class WalkthroughTests: XCTestCase {
         XCTAssertTrue(button("pause-resume").waitForExistence(timeout: 60))
         XCTAssertTrue(words(element("layout-switch")).hasPrefix("Layout: plain page"), "the layout is remembered between launches")
         XCTAssertEqual(recorderState, "stopped")
-        for control in ["photo", "hide", "pause-resume", "layout-switch", "close", "location-state"] {
-            XCTAssertTrue(app.buttons[control].isHittable, "\(control) is pushed off the screen in the plain layout")
+        for control in ["photo", "video", "hide", "pause-resume", "layout-switch", "close", "location-state"] {
+            XCTAssertTrue(button(control).isHittable, "\(control) is pushed off the screen in the plain layout")
         }
+        XCTAssertTrue(clipRows(saying: "Video clip made").firstMatch.waitForExistence(timeout: 60), "the clip is on the page")
         shot("largest-text-plain")
 
         press(button("layout-switch"), "layout-switch")
         XCTAssertTrue(words(element("layout-switch")).hasPrefix("Layout: times in the margin"))
         XCTAssertEqual(recorderState, "stopped")
-        for control in ["photo", "hide", "pause-resume", "layout-switch", "close", "location-state", "session-title"] {
-            XCTAssertTrue(app.buttons[control].isHittable, "\(control) is pushed off the screen in the margin layout")
+        for control in ["photo", "video", "hide", "pause-resume", "layout-switch", "close", "location-state", "session-title"] {
+            XCTAssertTrue(button(control).isHittable, "\(control) is pushed off the screen in the margin layout")
         }
         shot("largest-text-margin")
 
+        press(button("close"), "close")
+        XCTAssertTrue(button("new-session").waitForExistence(timeout: 60))
+    }
+
+    /// Video clips: one made while typing, with the tile dragged, the layout switched and the
+    /// screen hidden; one across a pause, with a photo; one made while paused; one that ends when
+    /// the app is left; and one still running when the session is stopped. Launched without a
+    /// reset, so the session it leaves joins the earlier walk's for the checker.
+    func test5AClip() {
+        app.launchArguments = ["-uiTesting", "-uiTestingLocation"]
+        launch()
+        startSessionInTheMarginLayout()
+        XCTAssertTrue(words(element("trial-banner")).contains("video clips"), "the trial line names clips")
+        expectKeyboard("a new session opens ready to be typed into")
+        app.typeText("Before the clip")
+        XCTAssertTrue(eventually { self.typedSoFar == "Before the clip" })
+
+        // Two quick taps start one clip; they do not start and end one.
+        button("video").doubleTap()
+        XCTAssertTrue(eventually { self.words(self.button("video")) == "Stop clip" }, "the clip did not start")
+        XCTAssertTrue(element("camera-tile").waitForExistence(timeout: 60))
+        XCTAssertEqual(recorderState, "recording")
+        XCTAssertTrue(recorderWords.contains("with video"), recorderWords)
+        XCTAssertTrue(clipRows(saying: "Video clip recording").firstMatch.waitForExistence(timeout: 60))
+        XCTAssertEqual(button("video").value as? String, "screen kept awake")
+        XCTAssertTrue(noteFieldTakesKeyboard(), "starting a clip leaves the keyboard where it was")
+        app.typeText(" and during")
+        XCTAssertTrue(eventually { self.typedSoFar == "Before the clip and during" }, "typing carries on under the tile: \(typedSoFar)")
+
+        // Where the tile starts: inside the page, above the keyboard, over no control and not over the line being typed.
+        XCTAssertTrue(tileIsClear(of: ["video", "photo", "hide", "pause-resume", "stop", "session-title", "note-field"]),
+                      "the tile at \(frame("camera-tile")) lies over a control or the line being written")
+        XCTAssertLessThanOrEqual(frame("camera-tile").maxY, keyboardTop + 1)
+        shot("clip-recording-margin")
+
+        // Dragged at the header, it stops below it; dragged at the bottom bar, it stops above the keyboard.
+        element("camera-tile").press(forDuration: 0.4, thenDragTo: button("pause-resume"))
+        XCTAssertGreaterThanOrEqual(frame("camera-tile").minY, frame("session-title").maxY - 1)
+        element("camera-tile").press(forDuration: 0.4, thenDragTo: button("photo"))
+        XCTAssertLessThanOrEqual(frame("camera-tile").maxY, min(keyboardTop, frame("photo").minY) + 1)
+        XCTAssertTrue(tileIsClear(of: ["video", "photo", "hide", "pause-resume", "stop", "session-title"]))
+        XCTAssertTrue(noteFieldTakesKeyboard(), "dragging the tile leaves the keyboard where it was")
+        XCTAssertEqual(typedSoFar, "Before the clip and during")
+
+        // The other layout: the clip, the tile and the button carry on.
+        press(button("layout-switch"), "layout-switch")
+        XCTAssertTrue(eventually { self.words(self.element("layout-switch")).hasPrefix("Layout: plain page") })
+        XCTAssertTrue(element("camera-tile").waitForExistence(timeout: 60))
+        XCTAssertEqual(words(button("video")), "Stop clip")
+        XCTAssertTrue(clipRows(saying: "Video clip recording").firstMatch.waitForExistence(timeout: 60))
+        XCTAssertTrue(tileIsClear(of: ["video", "photo", "hide", "pause-resume", "stop", "layout-switch"]),
+                      "the tile at \(frame("camera-tile")) lies over a control in the plain layout")
+        XCTAssertLessThanOrEqual(frame("camera-tile").maxY, min(keyboardTop, frame("video").minY) + 1)
+        shot("clip-recording-plain")
+
+        // Hidden: nothing of the clip shows, and it carries on.
+        press(button("hide"), "hide")
+        let cover = element("cover")
+        if cover.waitForExistence(timeout: 60) {
+            XCTAssertTrue(screenIsEntirelyBlack(), "nothing of the page or the tile can be seen")
+            XCTAssertFalse(element("camera-tile").exists, "the tile is not read out while hidden")
+            shot("hidden-during-a-clip")
+            cover.doubleTap()
+        } else {
+            XCTFail("Hide did not cover the page")
+        }
+        XCTAssertTrue(element("camera-tile").waitForExistence(timeout: 60), "the clip is still recording after the cover")
+
+        // Two quick taps end it, once.
+        button("video").doubleTap()
+        XCTAssertTrue(eventually { !self.element("camera-tile").exists && self.words(self.button("video")) == "Record video" },
+                      "the clip did not end")
+        let first = clipRows(saying: "Video clip made").firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 60))
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "clip-row").count, 1, "one clip, not two")
+        XCTAssertFalse(words(first).contains("no sound")); XCTAssertFalse(words(first).contains("ended"))
+        XCTAssertNotNil(lengthInSeconds(first), "a finished clip says how long it is")
+        XCTAssertFalse(element("notice").exists, "nothing went wrong")
+        XCTAssertNotEqual(button("video").value as? String, "screen kept awake", "the screen may dim again once the clip has ended")
+        XCTAssertEqual(typedSoFar, "Before the clip and during", "ending a clip leaves the note being typed alone")
+        shot("clip-finished-plain")
+        press(button("layout-switch"), "layout-switch")
+        XCTAssertTrue(eventually { self.words(self.element("layout-switch")).hasPrefix("Layout: times in the margin") })
+        XCTAssertTrue(clipRows(saying: "Video clip made").firstMatch.waitForExistence(timeout: 60))
+        shot("clip-finished-margin")
+
+        // A second clip, with a pause in the middle and a photo: while recording is paused the screen says the clip has no sound.
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(1), "the second clip did not start")
+        XCTAssertTrue(recorderWords.contains("with video"), recorderWords)
+        press(button("pause-resume"), "pause-resume")
+        XCTAssertTrue(eventually { self.recorderWords.contains("video without sound") }, "paused under a clip: \(recorderWords)")
+        XCTAssertTrue(words(element("camera-tile")).contains("no sound"))
+        XCTAssertEqual(recorderState, "paused")
+        shot("clip-while-paused")
+        press(button("pause-resume"), "pause-resume")
+        XCTAssertTrue(eventually { self.recorderWords.contains("with video") }, recorderWords)
+        press(button("photo"), "photo")
+        XCTAssertTrue(element("photo-row").waitForExistence(timeout: 60))
+        XCTAssertTrue(element("camera-tile").exists, "a photo does not end the clip")
+        press(button("video"), "video")
+        XCTAssertTrue(eventually { !self.element("camera-tile").exists }, "the second clip did not end")
+
+        // A clip made while recording is paused has no sound, and its row says so.
+        press(button("pause-resume"), "pause-resume")
+        XCTAssertTrue(eventually { self.recorderState == "paused" })
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(2), "the paused clip did not start")
+        XCTAssertTrue(recorderWords.contains("video without sound"), recorderWords)
+        press(button("video"), "video")
+        let silent = clipRows(saying: "no sound").firstMatch
+        XCTAssertTrue(silent.waitForExistence(timeout: 60), "a clip made while paused says it has no sound")
+        press(button("pause-resume"), "pause-resume")
+        XCTAssertTrue(eventually { self.recorderState == "recording" })
+
+        // Tapping a finished clip plays it.
+        press(silent, "the clip with no sound")
+        if element("clip-player").waitForExistence(timeout: 60) {
+            shot("clip-playing")
+            press(button("clip-player-done"), "clip-player-done")
+        } else {
+            XCTFail("tapping a finished clip did not open the player")
+        }
+        XCTAssertTrue(button("video").waitForExistence(timeout: 60))
+
+        // The app is left in the middle of a clip: the clip ends there, the page says so, and it is not started again.
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(2), "the clip did not start")
+        XCUIDevice.shared.press(.home)
+        Thread.sleep(forTimeInterval: 6)
+        app.activate()
+        XCTAssertTrue(marker("Video clip ended: the app left the screen").waitForExistence(timeout: 90), "the page says why the clip ended")
+        XCTAssertTrue(eventually { self.words(self.element("notice")).contains("left the screen") }, "and the owner is told")
+        XCTAssertEqual(words(button("video")), "Record video"); XCTAssertFalse(element("camera-tile").exists)
+        XCTAssertNotEqual(button("video").value as? String, "screen kept awake")
+        XCTAssertEqual(recorderState, "recording", "the audio carried on")
+        let left = clipRows(saying: "ended when the app left the screen").firstMatch
+        XCTAssertTrue(left.waitForExistence(timeout: 60))
+        if let length = lengthInSeconds(left) {
+            XCTAssertLessThan(length, 6, "the clip ended when the app was left, not when it came back")
+        } else {
+            XCTFail("the clip that ended by itself says how long it is")
+        }
+        shot("clip-ended-by-leaving")
+        press(button("dismiss-notice"), "dismiss-notice")
+
+        // Stop with a clip running: the clip is ended, and the session is complete.
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(2), "the last clip did not start")
+        stopSession()
+        XCTAssertTrue(anything(saying: "5 clips").waitForExistence(timeout: 60), "five clips, each on the page once")
+        XCTAssertFalse(anything(saying: "Not finished").exists, "a session stopped with a clip running is complete")
+        XCTAssertNotEqual(button("new-session").value as? String, "screen kept awake", "the screen is not left awake behind a closed session")
+        shot("list-after-clips")
+    }
+
+    /// The app is closed in the middle of a clip. What the camera had written is kept, the session
+    /// is complete as it stands, and it is left for the checker. Runs last, without a reset.
+    func test6ClosedDuringAClip() {
+        app.launchArguments = ["-uiTesting"]
+        launch()
+        startSessionInTheMarginLayout()
+        write("Before it closed.")
+        press(button("video"), "video")
+        XCTAssertTrue(clipHasRun(3), "the clip did not start")
+        app.terminate()                                                          // swiped away mid-clip
+        launch()
+
+        XCTAssertTrue(element("launch-notice").waitForExistence(timeout: 60), "the list says what was put right")
+        XCTAssertFalse(anything(saying: "Not finished").exists, "the session is complete without being opened")
+        shot("list-after-being-closed-mid-clip")
+        press(button("dismiss-launch-notice"), "dismiss-launch-notice")
+        press(button("session-row"), "the newest session")
+        XCTAssertTrue(marker("Interrupted (the app was closed unexpectedly)").waitForExistence(timeout: 90))
+        let cut = clipRows(saying: "ended by an interruption").firstMatch
+        XCTAssertTrue(cut.waitForExistence(timeout: 60), "the clip that was cut off is on the page")
+        if let length = lengthInSeconds(cut) {
+            XCTAssertGreaterThan(length, 0, "what the camera had written could be read back")
+        } else {
+            XCTFail("the cut-off clip has no length: its file could not be read back")
+        }
+        shot("recovered-with-a-clip")
         press(button("close"), "close")
         XCTAssertTrue(button("new-session").waitForExistence(timeout: 60))
     }

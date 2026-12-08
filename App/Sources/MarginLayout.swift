@@ -29,13 +29,16 @@ struct MarginLayout: View {
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(session.stateWord)
+                // While a clip records this also says whether the clip has sound.
+                Text(session.stateLine)
                     .font(Theme.ui(12, .semibold))
                     .textCase(.uppercase)
                     .kerning(0.6)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
                     .foregroundStyle(session.isRecording ? Theme.recording : Theme.secondary)
-                    // Said as an ordinary word, not spelled out in capitals.
-                    .accessibilityLabel(session.stateWord)
+                    // Said as ordinary words, not spelled out in capitals.
+                    .accessibilityLabel(session.stateLine)
                     .accessibilityIdentifier("recorder-state")
                 Text(session.counter)
                     .font(Theme.ui(26, .semibold))
@@ -108,7 +111,7 @@ struct MarginLayout: View {
                 VStack(alignment: .leading, spacing: 18) {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         ForEach(session.rows) { row in
-                            MarginRow(row: row, session: session, onEdit: actions.edit)
+                            MarginRow(row: row, session: session, onEdit: actions.edit, onPlay: actions.play)
                         }
                     }
                     // Outside the part of the page that is built only as it comes into view: a
@@ -121,6 +124,7 @@ struct MarginLayout: View {
                 .padding(.trailing, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .reportsWritingArea()
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo("note-field", anchor: .bottom) }
             }
@@ -149,10 +153,7 @@ struct MarginLayout: View {
     private var bottomBar: some View {
         HStack(spacing: 10) {
             BarButton(title: "Photo", systemImage: "camera", identifier: "photo") { session.takePhoto() }
-            BarButton(title: "Video", systemImage: "video", identifier: "video") {}
-                .disabled(true)
-                .opacity(0.4)
-                .accessibilityHint("Video clips come in a later version")
+            VideoBarButton(session: session, action: actions.video)
             Spacer(minLength: 0)
             Button(action: actions.hide) {
                 Label("Hide", systemImage: "eye.slash")
@@ -189,6 +190,34 @@ struct LocationButton: View {
         .accessibilityIdentifier("location-state")
         .accessibilityLabel(session.isLocationOn ? "Location on" : "Location off")
         .accessibilityHint(session.isLocationOn ? "Turns location off" : "Turns location on")
+    }
+}
+
+/// The Video button in the bottom bar: "Video" at rest, a filled red "Stop clip" while a clip records.
+private struct VideoBarButton: View {
+    @ObservedObject var session: SessionModel
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: session.isClipRecording ? "stop.fill" : "video")
+                    .font(Theme.ui(20))
+                Text(session.isClipRecording ? "Stop clip" : "Video")
+                    .font(Theme.ui(12, .medium))
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+            .padding(.horizontal, 6)
+            .frame(minWidth: 64, minHeight: 52)
+            .foregroundStyle(session.isClipRecording ? Color.white : Theme.ink)
+            .background(session.isClipRecording ? Theme.alarm : Color.clear)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).stroke(session.isClipRecording ? Theme.alarm : Theme.outline))
+        }
+        .accessibilityIdentifier("video")
+        .accessibilityLabel(session.isClipRecording ? "Stop clip" : "Record video")
+        .accessibilityValue(session.screenIsKeptAwake ? "screen kept awake" : "")
     }
 }
 

@@ -47,6 +47,7 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: "locationOnForNewSessions")
         }
         standInLocationIsOn = arguments.contains("-uiTestingLocation")
+        standInCameraBreaks = arguments.contains("-uiTestingClipBreaks")
         appearanceForWalkthrough = arguments.contains("-uiTestingDark") ? .dark : nil
         try? fileManager.createDirectory(at: sessionsRoot, withIntermediateDirectories: true)
         try? fileManager.createDirectory(at: support, withIntermediateDirectories: true)
@@ -82,7 +83,7 @@ final class AppModel: ObservableObject {
             guard let repaired = try? SessionController.open(
                 folder, locationOn: true, clock: SystemClock(), audio: StandInAudio(),
                 location: StandInLocation(isOn: false), ids: RandomIdSource(),
-                audioLength: { StandInAudio.length(of: $0) }) else { continue }
+                audioLength: { StandInAudio.length(of: $0) }, clipLength: { StandInVideo.length(of: $0) }) else { continue }
             var note = "“\(repaired.manifest.displayTitle)” was still recording when the app was last closed. Everything saved up to then has been kept."
             for notice in repaired.notices {
                 if case .recovered(let dropped) = notice, !dropped.isEmpty {
@@ -90,6 +91,9 @@ final class AppModel: ObservableObject {
                 }
                 if case .filesNotListed(let files) = notice {
                     note += " In its folder but not on its page: \(files.joined(separator: ", "))."
+                }
+                if case .clipCutShort = notice {
+                    note += " A video clip was cut off and may not play."
                 }
             }
             launchNotes.append(note)
@@ -173,7 +177,8 @@ final class AppModel: ObservableObject {
         guard openSession == nil else { return }
         do {
             openSession = try SessionModel.start(in: sessionsRoot, locationOn: locationOnForNewSessions,
-                                                 standInLocation: standInLocationIsOn, style: clockStyle)
+                                                 standInLocation: standInLocationIsOn, style: clockStyle,
+                                                 clipBreaksItself: standInCameraBreaks)
         } catch {
             problem = "The session could not be started. Check that the phone has free storage, then try again."
         }
@@ -185,7 +190,8 @@ final class AppModel: ObservableObject {
         guard openSession == nil else { return }
         do {
             openSession = try SessionModel.open(summary.folder, locationOn: locationOnForNewSessions,
-                                                standInLocation: standInLocationIsOn, style: clockStyle)
+                                                standInLocation: standInLocationIsOn, style: clockStyle,
+                                                clipBreaksItself: standInCameraBreaks)
         } catch {
             problem = "The session could not be opened. Its recordings are still in its folder, which you can see in the Files app."
         }
@@ -204,4 +210,7 @@ final class AppModel: ObservableObject {
 
     /// The stand-in location chip gives a place only when the walkthrough asks it to.
     private let standInLocationIsOn: Bool
+    /// The stand-in video camera stops by itself two seconds into a clip when the walkthrough asks
+    /// it to, to show what the owner is told when a camera fails.
+    private let standInCameraBreaks: Bool
 }

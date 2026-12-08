@@ -110,7 +110,7 @@ struct PlainLayout: View {
         }
         .accessibilityIdentifier("pause-resume")
         .accessibilityLabel(session.isRecording ? "Pause recording" : "Resume recording")
-        .accessibilityValue("\(session.stateWord), \(session.counter)")
+        .accessibilityValue("\(session.stateLine), \(session.counter)")
     }
 
     private var stateSymbol: String {
@@ -131,7 +131,7 @@ struct PlainLayout: View {
                     titleBlock
                     LazyVStack(alignment: .leading, spacing: 20) {
                         ForEach(PlainBlock.blocks(from: session.rows)) { block in
-                            PlainBlockView(block: block, session: session, onEdit: actions.edit)
+                            PlainBlockView(block: block, session: session, onEdit: actions.edit, onPlay: actions.play)
                         }
                     }
                     // Outside the part of the page that is built only as it comes into view: a
@@ -144,6 +144,7 @@ struct PlainLayout: View {
                 .padding(.bottom, 16)
             }
             .scrollDismissesKeyboard(.interactively)
+            .reportsWritingArea()
             // The buttons take their own room at the bottom, above the keyboard when it is up,
             // so the line being written is never underneath them.
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -163,10 +164,10 @@ struct PlainLayout: View {
     private var floatingButtons: some View {
         HStack(spacing: 8) {
             RoundButton(systemImage: "camera", label: "Take photo", identifier: "photo") { session.takePhoto() }
-            RoundButton(systemImage: "video", label: "Video", identifier: "video") {}
-                .disabled(true)
-                .opacity(0.4)
-                .accessibilityHint("Video clips come in a later version")
+            RoundButton(systemImage: session.isClipRecording ? "stop.fill" : "video",
+                        label: session.isClipRecording ? "Stop clip" : "Record video", identifier: "video",
+                        alarm: session.isClipRecording, action: actions.video)
+                .accessibilityValue(session.screenIsKeptAwake ? "screen kept awake" : "")
             RoundButton(systemImage: "eye.slash", label: "Hide", identifier: "hide", filled: true, action: actions.hide)
         }
         .padding(8)
@@ -183,6 +184,8 @@ private struct RoundButton: View {
     let label: String
     let identifier: String
     var filled = false
+    /// Filled in the warning red: the Video button while a clip records.
+    var alarm = false
     let action: () -> Void
 
     var body: some View {
@@ -190,10 +193,10 @@ private struct RoundButton: View {
             Image(systemName: systemImage)
                 .font(Theme.ui(21))
                 .frame(width: 56, height: 56)
-                .foregroundStyle(filled ? Theme.onInk : Theme.ink)
-                .background(filled ? Theme.ink : Theme.paper)
+                .foregroundStyle(alarm ? Color.white : (filled ? Theme.onInk : Theme.ink))
+                .background(alarm ? Theme.alarm : (filled ? Theme.ink : Theme.paper))
                 .clipShape(Circle())
-                .overlay(Circle().stroke(filled ? Theme.ink : Theme.outline))
+                .overlay(Circle().stroke(alarm ? Theme.alarm : (filled ? Theme.ink : Theme.outline)))
         }
         .accessibilityIdentifier(identifier)
         .accessibilityLabel(label)
@@ -258,6 +261,7 @@ private struct PlainBlockView: View {
     let block: PlainBlock
     @ObservedObject var session: SessionModel
     let onEdit: (PageRow) -> Void
+    let onPlay: (PageRow) -> Void
 
     var body: some View {
         switch block.kind {
@@ -283,7 +287,7 @@ private struct PlainBlockView: View {
                 if !media.isEmpty {
                     VStack(spacing: 10) {
                         ForEach(media) { row in
-                            PlainMedia(row: row, session: session)
+                            PlainMedia(row: row, session: session, onPlay: onPlay)
                         }
                     }
                 }
@@ -292,36 +296,34 @@ private struct PlainBlockView: View {
     }
 }
 
-/// A thumbnail with its time underneath.
+/// A thumbnail with its time underneath. A clip also says its length and anything worth knowing.
 private struct PlainMedia: View {
     let row: PageRow
     @ObservedObject var session: SessionModel
+    let onPlay: (PageRow) -> Void
 
     var body: some View {
-        VStack(spacing: 4) {
-            switch row.content {
-            case .photo(let file):
-                PhotoThumbnail(url: session.url(for: file), side: 76, square: true)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityAddTraits(.isImage)
-                    .accessibilityLabel("Photo taken at \(row.time)")
-                    .accessibilityIdentifier("photo-row")
-            case .video:
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Theme.ink)
-                    .frame(width: 76, height: 76)
-                    .overlay(Image(systemName: "play.fill").foregroundStyle(Theme.onInk))
-                    .accessibilityLabel("Video clip made at \(row.time)")
-            default:
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Theme.thumbnail)
-                    .frame(width: 76, height: 76)
-                    .overlay(Image(systemName: "pencil.tip").foregroundStyle(Theme.secondary))
+        if case .video(_, let length, let note) = row.content {
+            ClipThumbnail(row: row, length: length, note: note) { onPlay(row) }
+        } else {
+            VStack(spacing: 4) {
+                if case .photo(let file) = row.content {
+                    PhotoThumbnail(url: session.url(for: file), side: 76, square: true)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isImage)
+                        .accessibilityLabel("Photo taken at \(row.time)")
+                        .accessibilityIdentifier("photo-row")
+                } else {
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(Theme.thumbnail)
+                        .frame(width: 76, height: 76)
+                        .overlay(Image(systemName: "pencil.tip").foregroundStyle(Theme.secondary))
+                }
+                Text(row.time)
+                    .font(Theme.ui(12))
+                    .monospacedDigit()
+                    .foregroundStyle(Theme.secondary)
             }
-            Text(row.time)
-                .font(Theme.ui(12))
-                .monospacedDigit()
-                .foregroundStyle(Theme.secondary)
         }
     }
 }

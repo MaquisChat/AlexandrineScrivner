@@ -1,5 +1,6 @@
 import ScrivnerCore
 import SwiftUI
+import UIKit
 
 /// The home screen: every session, newest first, and the way to start one.
 struct SessionListView: View {
@@ -58,7 +59,7 @@ struct SessionListView: View {
             .accessibilityIdentifier("confirm-delete")
             Button("Keep it", role: .cancel) { deleting = nil }
         } message: {
-            Text("Its recording, photos and notes will be removed from this iPhone. This cannot be undone.")
+            Text("Its recording, photos, video clips and notes will be removed from this iPhone. This cannot be undone.")
         }
         .alert("Before you start", isPresented: Binding(get: { model.readiness != nil }, set: { if !$0 { model.readiness = nil } })) {
             Button("Start anyway") {
@@ -95,7 +96,7 @@ struct SessionListView: View {
             Text("No sessions yet")
                 .font(Theme.title(24))
                 .foregroundStyle(Theme.ink)
-            Text("A session records audio while you write notes and take photos. Everything is stamped with its time.")
+            Text("A session records audio while you write notes and take photos and video clips. Everything is stamped with its time.")
                 .font(Theme.ui(15))
                 .foregroundStyle(Theme.secondary)
                 .multilineTextAlignment(.center)
@@ -165,7 +166,20 @@ struct SessionListView: View {
         }
         .accessibilityIdentifier("new-session")
         .accessibilityHint("Starts recording at once")
+        .accessibilityValue(Self.screenIsKeptAwake ? "screen kept awake" : "")
         .padding(16)
+    }
+}
+
+extension SessionListView {
+    /// Whether the screen is being kept awake, which it must not be once a session has closed.
+    /// Shown to the automatic walkthrough only.
+    static var screenIsKeptAwake: Bool {
+        #if targetEnvironment(simulator)
+        return UIApplication.shared.isIdleTimerDisabled
+        #else
+        return false
+        #endif
     }
 }
 

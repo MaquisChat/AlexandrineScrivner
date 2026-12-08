@@ -24,8 +24,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [audio]
         NSMicrophoneUsageDescription: Records the session's audio.
-        NSCameraUsageDescription: Takes photos for the session.
-        NSLocationWhenInUseUsageDescription: Records where photos were taken, when location is switched on.
+        NSCameraUsageDescription: Takes photos and video clips for the session.
+        NSLocationWhenInUseUsageDescription: Records where photos and video clips were taken, when location is switched on.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}

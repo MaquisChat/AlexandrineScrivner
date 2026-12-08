@@ -12,7 +12,7 @@ struct SettingsView: View {
                     Toggle("Record places", isOn: $locationOn)
                         .accessibilityIdentifier("location-default")
                 } footer: {
-                    Text("When this is on, a session keeps where it started and each photo keeps where it was taken. This is how each new session starts. For sensitive work, turn it off before starting a session, so that nothing is located at all. It can also be switched during a session, which changes only what comes after.")
+                    Text("When this is on, a session keeps where it started and each photo and video clip keeps where it was taken. This is how each new session starts. For sensitive work, turn it off before starting a session, so that nothing is located at all. It can also be switched during a session, which changes only what comes after.")
                 }
                 Section {
                     LabeledContent("Version", value: ThisDevice.appVersion)
