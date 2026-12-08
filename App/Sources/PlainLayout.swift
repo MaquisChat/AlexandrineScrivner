@@ -154,6 +154,9 @@ struct PlainLayout: View {
                     // tool that writes in hand, the writing area stands in the note field's place.
                     if ink.tool.draws {
                         WritingArea(ink: ink)
+                            // A strip beside the card for a finger to move the page: anywhere on
+                            // the card itself draws.
+                            .padding(.trailing, 44)
                             .id("note-field")
                     } else {
                         NoteEntry(session: session, focus: focus, size: 19)

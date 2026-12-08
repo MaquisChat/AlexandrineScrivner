@@ -19,7 +19,7 @@ struct PadRail: View {
                        label: session.isClipRecording ? "Stop clip" : "Record video",
                        alarm: session.isClipRecording, action: actions.video)
                 .accessibilityValue(session.screenIsKeptAwake ? "screen kept awake" : "")
-            Spacer(minLength: 12)
+            Spacer(minLength: 0)
             Button(action: actions.hide) {
                 VStack(spacing: 4) {
                     Image(systemName: "eye.slash")
@@ -39,7 +39,9 @@ struct PadRail: View {
         }
         .padding(.vertical, 16)
         .frame(width: Self.width)
-        .frame(maxHeight: .infinity)
+        // Takes the height it is given and no more: where the room above the keyboard is short
+        // the buttons keep their size and the 16 points above and below them give way.
+        .frame(minHeight: 0, maxHeight: .infinity)
         .background(Theme.strip)
         .overlay(alignment: .trailing) { Rectangle().fill(Theme.rule).frame(width: 1) }
     }

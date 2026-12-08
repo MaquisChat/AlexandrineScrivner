@@ -23,18 +23,28 @@ final class InkCanvasView: PKCanvasView {
         }
     }
 
+    /// The size this canvas last gave its content. Nothing until it has set its own zoom: a canvas
+    /// that never has is left as PencilKit made it.
+    private var contentGiven: CGSize?
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        guard abs(zoomScale - fit) > 0.0005 else { return }
-        // The canvas is its own scroll view: showing it smaller is its zoom, held at one value.
-        if fit < minimumZoomScale {
-            minimumZoomScale = fit
-            maximumZoomScale = fit
-        } else {
-            maximumZoomScale = fit
-            minimumZoomScale = fit
+        if abs(zoomScale - fit) > 0.0005 {
+            // The canvas is its own scroll view: showing it smaller is its zoom, held at one value.
+            if fit < minimumZoomScale {
+                minimumZoomScale = fit
+                maximumZoomScale = fit
+            } else {
+                maximumZoomScale = fit
+                minimumZoomScale = fit
+            }
+            zoomScale = fit
+            contentGiven = CGSize.zero
         }
-        zoomScale = fit
+        // From then on the content is kept the size of the view, as the area grows and after the
+        // zoom has gone back to 1. It is given once for each size, so this cannot go round for ever.
+        guard let given = contentGiven, given != bounds.size else { return }
+        contentGiven = bounds.size
         contentSize = bounds.size
         contentOffset = .zero
     }
@@ -62,10 +72,13 @@ struct InkCanvas: UIViewRepresentable {
     var fit: CGFloat = 1
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onChange: { [ink] drawing in ink.changed(drawing) })
+        Coordinator(onChange: { [ink] drawing in ink.changed(drawing) },
+                    onTool: { [ink] down in ink.stroke(underWay: down) })
     }
 
     func makeUIView(context: Context) -> InkCanvasView {
+        // No stroke is under way on a canvas that has only just been made.
+        ink.stroke(underWay: false)
         let canvas = InkCanvasView()
         canvas.drawingPolicy = InkPolicy.drawing
         canvas.isScrollEnabled = false
@@ -104,6 +117,11 @@ struct InkCanvas: UIViewRepresentable {
         canvas.accessibilityValue = ink.says
     }
 
+    static func dismantleUIView(_ canvas: InkCanvasView, coordinator: Coordinator) {
+        // A canvas that is taken away may never say that its tool ended. No stroke is under way on it now.
+        coordinator.onTool(false)
+    }
+
     /// One ink colour and fixed widths; the eraser takes whole strokes.
     static func tool(for tool: WritingTool) -> PKTool {
         switch tool {
@@ -118,11 +136,15 @@ struct InkCanvas: UIViewRepresentable {
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         let onChange: (PKDrawing) -> Void
+        /// Told true when the canvas says a tool has begun, and false when it says the tool has
+        /// ended or the canvas is taken away.
+        let onTool: (Bool) -> Void
         var loaded = 0
         var tool = WritingTool.keyboard
 
-        init(onChange: @escaping (PKDrawing) -> Void) {
+        init(onChange: @escaping (PKDrawing) -> Void, onTool: @escaping (Bool) -> Void) {
             self.onChange = onChange
+            self.onTool = onTool
         }
 
         func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -131,10 +153,12 @@ struct InkCanvas: UIViewRepresentable {
 
         func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
             Trace.note("ink: the canvas says a tool began")
+            onTool(true)
         }
 
         func canvasViewDidEndUsingTool(_ canvasView: PKCanvasView) {
             Trace.note("ink: the canvas says a tool ended")
+            onTool(false)
         }
     }
 }
@@ -146,6 +170,9 @@ struct WritingArea: View {
     @ObservedObject var ink: InkModel
     /// How wide the area is on the page, as last measured.
     @State private var width: CGFloat = 0
+    /// How wide it was when last measured with the app in front: the width of the page the open
+    /// block was begun on.
+    @State private var widthInFront: CGFloat = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -175,13 +202,24 @@ struct WritingArea: View {
             Color.clear.preference(key: WritingWidthKey.self, value: proxy.size.width)
         })
         .onPreferenceChange(WritingWidthKey.self) { width = $0 }
-        .onChange(of: width) { old, new in
-            // The page became wider or narrower (the iPad was turned): a block is as wide as the
-            // page it was begun on, so what was being written is closed and a fresh area stands here.
-            if old > 0, abs(new - old) > 1 {
-                ink.close()
-            }
+        .onChange(of: width) { closeIfThePageChangedWidth() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
+            closeIfThePageChangedWidth()
         }
+    }
+
+    /// The page became wider or narrower (the iPad was turned, or its window made another size):
+    /// a block is as wide as the page it was begun on, so what was being written is closed and a
+    /// fresh area stands here. Looked at only while the app is in front. Once it is behind, the
+    /// system draws it at other sizes to take its own pictures of it; those widths do not count,
+    /// and leaving the front never closes a block. A width that really is different when the app
+    /// comes back (the iPad was turned meanwhile) is seen then.
+    private func closeIfThePageChangedWidth() {
+        guard UIApplication.shared.applicationState == .active, width > 0 else { return }
+        if widthInFront > 0, abs(width - widthInFront) > 1 {
+            ink.close()
+        }
+        widthInFront = width
     }
 
     /// Less than 1 while the block being changed is wider than this page: it is shown smaller,

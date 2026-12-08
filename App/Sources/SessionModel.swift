@@ -454,7 +454,14 @@ final class SessionModel: ObservableObject, Identifiable {
         let openInk = controller.openInkId
         let changing = openInk != nil && ink.changingId == openInk ? openInk : nil
         inkTime = whole.rows.first { $0.id == openInk }?.time ?? ""
-        rows = whole.rows.filter { $0.id != open && ($0.id != openInk || $0.id == changing) }
+        // While a block is being changed its row keeps the size it had when it was opened: a row
+        // that grew or shrank at every write would push the writing area under it up and down
+        // beneath the hand. Only a block that was already being changed the last time is held, so
+        // the row has its real size when the block is opened and again once it is closed.
+        let held = changing != nil && changing == changingInkId ? rows.first(where: { $0.id == changing }) : nil
+        rows = whole.rows
+            .filter { $0.id != open && ($0.id != openInk || $0.id == changing) }
+            .map { $0.id == changing ? (held ?? $0) : $0 }
         if changingInkId != changing {
             changingInkId = changing
         }
