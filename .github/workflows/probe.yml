@@ -1,0 +1,34 @@
+# Throwaway: which hosted Macs can be had, how fast they are, and which simulators they carry.
+name: Runner probe
+on:
+  push:
+    branches: [ci-probe]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-15, macos-latest, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: What this machine is
+        run: |
+          sw_vers
+          uname -m
+          sysctl -n hw.ncpu
+          sysctl -n hw.memsize
+          ls /Applications | grep -i xcode || true
+          xcodebuild -version
+      - name: The newest Xcode and its simulators
+        run: |
+          newest="$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
+          echo "newest: $newest"
+          sudo xcode-select -s "$newest/Contents/Developer"
+          xcodebuild -version
+          swift --version
+          xcrun simctl list runtimes
+          echo "== device types"
+          xcrun simctl list devicetypes | grep -i -E "ipad|iphone 17" || true
+          echo "== devices"
+          xcrun simctl list devices available | grep -i -E "ipad|iphone 17|^--" || true
