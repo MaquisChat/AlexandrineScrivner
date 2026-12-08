@@ -5,6 +5,9 @@
 #   tools/mac-walkthrough.sh
 #
 # Runs on a Mac. The simulated phone is "iPhone 17 Pro" unless SCRIVNER_SIMULATOR names another.
+# SCRIVNER_WALKS="test3AWholeSession test4LargestTextInTheDark" runs only those walks; without it
+# every walk runs. With only some walks run, a session folder may not have been left behind, and
+# that is then not counted as a failure.
 # The log is saved to build/logs/walkthrough-<time>.log, scrubbed like the other logs.
 # The session folders the app wrote in the simulator are copied to build/walkthrough-sessions/ and
 # checked with scrivner-check: what the app writes must be a session folder the checker accepts.
@@ -54,12 +57,19 @@ print(sorted(found)[-1][1] if found else "")
 xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true        # already booted is fine
 xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || fail "the simulator did not start"
 
-echo "== walkthrough on $DEVICE" | tee -a "$LOG"
+# Which walks: all of them, or the ones named in SCRIVNER_WALKS.
+only=()
+for walk in ${SCRIVNER_WALKS:-}; do
+  only+=("-only-testing:ScrivnerUITests/WalkthroughTests/$walk")
+done
+
+echo "== walkthrough on $DEVICE${SCRIVNER_WALKS:+ (only: $SCRIVNER_WALKS)}" | tee -a "$LOG"
 rm -rf "$RESULT" build/screenshots build/screenshots-raw
 xcodebuild test \
   -project App/Scrivner.xcodeproj \
   -scheme Scrivner \
   -destination "platform=iOS Simulator,id=$SIMULATOR" \
+  ${only[@]+"${only[@]}"} \
   -parallel-testing-enabled NO \
   -test-timeouts-enabled YES \
   -default-test-execution-time-allowance 900 \
@@ -140,6 +150,11 @@ container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>>"$LOG
   || fail "the app's files could not be found in the simulator"
 rm -rf build/walkthrough-sessions
 mkdir -p build/walkthrough-sessions
+if [ -n "${SCRIVNER_WALKS:-}" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
+  echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
+  echo "WALKTHROUGH OK (${count:-0} screenshots; only: $SCRIVNER_WALKS)"
+  exit 0
+fi
 cp -R "$container/Documents/Sessions/." build/walkthrough-sessions/ 2>>"$LOG" \
   || fail "the app's Sessions folder could not be copied out of the simulator"
 
@@ -172,4 +187,4 @@ if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
   done
 fi
 
-echo "WALKTHROUGH OK (${count:-0} screenshots)"
+echo "WALKTHROUGH OK (${count:-0} screenshots${SCRIVNER_WALKS:+; only: $SCRIVNER_WALKS})"

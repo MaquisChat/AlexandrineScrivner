@@ -8,6 +8,10 @@
 #   6. the test app compiles for a device
 #   7. the app's project generates, and the app compiles for a device
 #
+# With SCRIVNER_QUICK=1 only step 1 is done. That is for the hosted Mac while one screen is being
+# worked on and the walkthrough is what is wanted; a full run still follows before anything is
+# called finished.
+#
 # Everything is shown on screen and saved to build/logs/build-<time>.log, with anything that
 # identifies a person or a device replaced by a placeholder.
 # Last line: "RESULT: OK" or "RESULT: FAILED at <step>, log: <path>".
@@ -42,6 +46,10 @@ generate_app_project() {
 }
 
 run_step "setup check" tools/mac-bootstrap.sh
+if [ "${SCRIVNER_QUICK:-}" = "1" ]; then
+  echo "RESULT: OK (quick: only the setup was checked)"
+  exit 0
+fi
 run_step "Core tests" swift test --package-path Core
 run_step "example check" tools/check-example.sh
 run_step "SpikeKit tests" swift test --package-path spike/SpikeKit
