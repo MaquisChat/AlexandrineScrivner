@@ -23,6 +23,10 @@ final class StandInVideo {
     private static let height = 240
     private static let soundRate = 8_000.0
     private static let framesASecond = 4
+    /// The picture's clock: 600 steps to the second.
+    private static let frameSteps: Int64 = 600
+    /// Frames are never closer together than this many steps (a tenth of a second).
+    private static let leastStepsBetweenFrames: Int64 = 60
 
     private let breaksItself: Bool
     private var writer: AVAssetWriter?
@@ -36,7 +40,10 @@ final class StandInVideo {
     /// On the device's own running clock, which is what the clip's length is measured by.
     private var startedAt: TimeInterval = 0
     private var lastFrameAt: Double = -1
-    private var soundWrittenUntil: Double = 0
+    /// The last frame's time and how much sound has been written, counted in whole steps of the
+    /// file's own clocks: every time given to the file is then later than the one before it.
+    private var lastFrameStep: Int64 = -600
+    private var soundFramesWritten: Int64 = 0
     private var ticks = 0
     private var saidOnDisk = false
     private var isFinishing = false
@@ -99,7 +106,8 @@ final class StandInVideo {
         url = request.url
         startedAt = ProcessInfo.processInfo.systemUptime
         lastFrameAt = -1
-        soundWrittenUntil = 0
+        lastFrameStep = -Self.frameSteps
+        soundFramesWritten = 0
         writeUpTo(0)
 
         let timer = Timer(timeInterval: 1 / Double(Self.framesASecond), repeats: true) { [weak self] _ in
@@ -215,18 +223,27 @@ final class StandInVideo {
         }
     }
 
-    /// One more frame, and silence up to the same moment.
+    /// One more frame, and silence up to the same moment. On a machine that is being held up,
+    /// two ticks can come a fraction of a millisecond apart; a second frame on the same step of
+    /// the file's clock, or sound that overlapped the sound before it, would end the writing.
     private func writeUpTo(_ seconds: Double) {
-        guard let picture, let adaptor, seconds > lastFrameAt else { return }
-        if picture.isReadyForMoreMediaData, let frame = frame(at: seconds) {
-            if adaptor.append(frame, withPresentationTime: CMTime(seconds: seconds, preferredTimescale: 600)) {
+        guard let picture, let adaptor else { return }
+        let step = Int64((seconds * Double(Self.frameSteps)).rounded())
+        if step >= lastFrameStep + Self.leastStepsBetweenFrames, picture.isReadyForMoreMediaData, let frame = frame(at: seconds) {
+            if adaptor.append(frame, withPresentationTime: CMTime(value: step, timescale: CMTimeScale(Self.frameSteps))) {
+                lastFrameStep = step
                 lastFrameAt = seconds
+            } else {
+                Trace.note("camera: a frame \(Int(seconds * 1000)) ms in was refused (the one before was \(Int(lastFrameAt * 1000)) ms in)")
             }
         }
-        if let sound, let soundFormat, sound.isReadyForMoreMediaData, seconds > soundWrittenUntil,
-           let silence = Self.silence(from: soundWrittenUntil, to: seconds, format: soundFormat) {
+        let soundUntil = Int64((seconds * Self.soundRate).rounded())
+        if let sound, let soundFormat, sound.isReadyForMoreMediaData, soundUntil > soundFramesWritten,
+           let silence = Self.silence(from: soundFramesWritten, frames: Int(soundUntil - soundFramesWritten), format: soundFormat) {
             if sound.append(silence) {
-                soundWrittenUntil = seconds
+                soundFramesWritten = soundUntil
+            } else {
+                Trace.note("camera: silence up to \(Int(seconds * 1000)) ms in was refused")
             }
         }
     }
@@ -279,8 +296,9 @@ final class StandInVideo {
         return status == noErr ? format : nil
     }
 
-    private static func silence(from start: Double, to end: Double, format: CMAudioFormatDescription) -> CMSampleBuffer? {
-        let frames = Int(((end - start) * soundRate).rounded())
+    /// Silence that begins exactly where the silence before it ended: `start` is a count of
+    /// sound frames from the beginning of the clip.
+    private static func silence(from start: Int64, frames: Int, format: CMAudioFormatDescription) -> CMSampleBuffer? {
         guard frames > 0 else { return nil }
         let bytes = frames * 2
         var block: CMBlockBuffer?
@@ -294,7 +312,7 @@ final class StandInVideo {
         var sample: CMSampleBuffer?
         let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
             allocator: kCFAllocatorDefault, dataBuffer: block, formatDescription: format, sampleCount: frames,
-            presentationTimeStamp: CMTime(seconds: start, preferredTimescale: CMTimeScale(soundRate)),
+            presentationTimeStamp: CMTime(value: start, timescale: CMTimeScale(soundRate)),
             packetDescriptions: nil, sampleBufferOut: &sample)
         return status == noErr ? sample : nil
     }

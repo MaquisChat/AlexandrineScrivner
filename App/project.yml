@@ -66,3 +66,7 @@ schemes:
     test:
       targets:
         - ScrivnerUITests
+      # No film of the screen is made while the walks run: the walks keep their own pictures,
+      # and filming a simulator loads a slow Mac enough to make the walks themselves fail.
+      captureScreenshotsAutomatically: false
+      preferredScreenCaptureFormat: screenshots
