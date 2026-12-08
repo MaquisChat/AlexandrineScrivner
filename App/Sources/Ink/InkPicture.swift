@@ -82,6 +82,25 @@ enum InkPicture {
         ]
     }
 
+    /// Puts each file in place in one step, so that there is never a moment when a file is half
+    /// written or missing. Everything is written to the app's temporary folder first.
+    static func replace(_ contents: [(Data, URL)]) throws {
+        var staged: [(from: URL, to: URL)] = []
+        defer {
+            for pair in staged {
+                try? FileManager.default.removeItem(at: pair.from)
+            }
+        }
+        for (data, target) in contents {
+            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("ink-" + UUID().uuidString)
+            try data.write(to: staging)
+            staged.append((staging, target))
+        }
+        for pair in staged {
+            guard rename(pair.from.path, pair.to.path) == 0 else { throw InkModel.CouldNotWrite() }
+        }
+    }
+
     private static func tenth(_ value: CGFloat) -> Double {
         (Double(value) * 10).rounded() / 10
     }

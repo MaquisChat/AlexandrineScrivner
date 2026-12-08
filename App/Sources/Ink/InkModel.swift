@@ -181,8 +181,8 @@ final class InkModel: ObservableObject {
         }
         do {
             // Both are made ready before either is put in place: the drawing data first, then the picture.
-            try Self.replace([(drawing.dataRepresentation(), controller.folder.url(forRelativePath: files.data)),
-                              (picture, controller.folder.url(forRelativePath: files.picture))])
+            try InkPicture.replace([(drawing.dataRepresentation(), controller.folder.url(forRelativePath: files.data)),
+                                    (picture, controller.folder.url(forRelativePath: files.picture))])
         } catch {
             couldNotWrite("the files could not be put in place")
             return
@@ -209,24 +209,5 @@ final class InkModel: ObservableObject {
         controller.inkCouldNotBeWritten()
         lastWrite = ProcessInfo.processInfo.systemUptime
         sessionChanged()
-    }
-
-    /// Puts each file in place in one step, so that there is never a moment when a file is half
-    /// written or missing. Everything is written to the app's temporary folder first.
-    private static func replace(_ contents: [(Data, URL)]) throws {
-        var staged: [(from: URL, to: URL)] = []
-        defer {
-            for pair in staged {
-                try? FileManager.default.removeItem(at: pair.from)
-            }
-        }
-        for (data, target) in contents {
-            let staging = FileManager.default.temporaryDirectory.appendingPathComponent("ink-" + UUID().uuidString)
-            try data.write(to: staging)
-            staged.append((staging, target))
-        }
-        for pair in staged {
-            guard rename(pair.from.path, pair.to.path) == 0 else { throw CouldNotWrite() }
-        }
     }
 }

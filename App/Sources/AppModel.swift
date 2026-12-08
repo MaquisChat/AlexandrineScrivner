@@ -82,10 +82,7 @@ final class AppModel: ObservableObject {
             guard let manifest = try? SessionStore.load(folder),
                   SessionTimeline(resuming: manifest, ids: RandomIdSource()).needsRecovery else { continue }
             // Location is left exactly as the session had it; the setting applies when it is next opened.
-            guard let repaired = try? SessionController.open(
-                folder, locationOn: true, clock: SystemClock(), audio: StandInAudio(),
-                location: StandInLocation(isOn: false), ids: RandomIdSource(),
-                audioLength: { StandInAudio.length(of: $0) }, clipLength: { StandInVideo.length(of: $0) }) else { continue }
+            guard let repaired = try? InkRepair.open(folder, locationOn: true, location: StandInLocation(isOn: false)) else { continue }
             Trace.note("put right at launch: a session that was cut off (\(repaired.notices.count) notices)")
             var note = "“\(repaired.manifest.displayTitle)” was still recording when the app was last closed. Everything saved up to then has been kept."
             for notice in repaired.notices {
@@ -97,6 +94,9 @@ final class AppModel: ObservableObject {
                 }
                 if case .clipCutShort = notice {
                     note += " A video clip was cut off and may not play."
+                }
+                if case .inkRepaired = notice {
+                    note += " " + notice.text
                 }
             }
             launchNotes.append(note)

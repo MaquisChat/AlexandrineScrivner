@@ -100,10 +100,7 @@ final class SessionModel: ObservableObject, Identifiable {
 
     static func open(_ folder: SessionFolder, locationOn: Bool, standInLocation: Bool, style: ClockStyle,
                      clipBreaksItself: Bool = false) throws -> SessionModel {
-        let controller = try SessionController.open(
-            folder, locationOn: locationOn, clock: SystemClock(), audio: StandInAudio(),
-            location: StandInLocation(isOn: standInLocation), ids: RandomIdSource(),
-            audioLength: { StandInAudio.length(of: $0) }, clipLength: { StandInVideo.length(of: $0) })
+        let controller = try InkRepair.open(folder, locationOn: locationOn, location: StandInLocation(isOn: standInLocation))
         return SessionModel(controller: controller, style: style, clipBreaksItself: clipBreaksItself)
     }
 
