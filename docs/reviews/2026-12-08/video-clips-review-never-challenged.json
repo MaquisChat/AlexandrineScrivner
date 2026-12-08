@@ -1,0 +1,83 @@
+[
+ {
+  "title": "The hang watcher is left running if the script is interrupted",
+  "file": "tools/mac-walkthrough.sh",
+  "line": 138,
+  "grade": "minor",
+  "detail": "watch_for_a_hang is started with & and only stopped by `kill \"$watcher\"` on line 154, after xcodebuild returns. There is no trap. A background job started by a non-interactive bash ignores SIGINT and SIGQUIT (confirmed with a copy of the pattern: SigIgn 0x6, the loop kept ticking after Ctrl-C to the group). So when the owner presses Ctrl-C during a 20 minute walk, or the script is killed, the watcher goes on forever on that Mac: every 4 s it runs `xcrun simctl get_app_container`, and it can write hang-sample-N.txt into build/logs during a later run. On the hosted Mac the runner cleans it up. `sample` itself runs inside the watcher, so it cannot block the walk.",
+  "fix": "Right after line 139 add: trap 'kill \"$watcher\" 2>/dev/null' EXIT INT TERM",
+  "lens": "v2:1f5015fb63da8f022144e285a037778b910557e773234c8cb54ee905976b7444"
+ },
+ {
+  "title": "Stop with a clip running: if the clip then breaks, the session closes and the owner is never told",
+  "file": "App/Sources/SessionView.swift",
+  "line": 96,
+  "grade": "should-fix",
+  "detail": "Sequence: a clip is recording, the owner confirms Stop, and the camera then cannot finish the file (`camera.finish()` throws, or the file turns out empty). Core answers as planned: it adds the notice `.clipCutShort` or `.clipNotSaved`, writes no line on the page because Stop came first (SessionController.swift:417 skips the 'Video clip not saved' line when `closedByStop`), and finishes the session. The Stop action then sees `session.isFinished` and calls `model.closeSession()` at once, so the notice is thrown away with the screen. Reopening the session shows no notice either.\n\nConfirmed with a throwaway Core test (stop, then `clipFailed`):\n- File gone: finished is true, notices are `[.clipNotSaved]`, and the page has only 'Recording started' and 'Stopped'. The clip has vanished without a word.\n- File kept: the row reads 'ended when the session stopped' with no length, and nothing says it may not play.\n\nWhy it matters: decision 8 of docs/adr/0005-video-clips.md says the owner is told in both cases. The owner leaves believing the last clip was saved. With the stand-in this needs the file writer to fail at the moment of Stop, which is rare. With a real camera, a full disk or an interruption at Stop is the ordinary way to get here. No walk or Core test covers what the screen does in this case.",
+  "fix": "In the Stop action, close only when the session is finished and no clip notice arrived: `if session.isFinished && !session.notices.contains(where: { $0.isAboutAClip })`. Otherwise stay on the page, where the notice is shown. Optionally also write the 'Video clip not saved' line after Stop, so the page itself records it.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "A clip open in the player is shown in the app switcher; the black shade sits underneath the player",
+  "file": "App/Sources/ClipPlayer.swift",
+  "line": 43,
+  "grade": "should-fix",
+  "detail": "The black shade for the app switcher (SessionView.swift:62-64) and the Hide cover are drawn inside the session screen. `ClipPlayer` is a sheet presented over that screen (SessionView.swift:121-123), so neither can cover it.\n\nSequence: the owner taps a finished clip, the player shows its first frame (it shows a frame even though it does not start playing), and the owner goes to the Home Screen or the app switcher. The picture iOS keeps for the app switcher is the player with the clip's frame, with a black strip behind it.\n\nWhy it matters: docs/adr/0004-the-cover.md decision 6 and design spec 5.6 say the app switcher never shows the page. Today the frame says 'Stand-in video'. With the real camera it is a participant's face. The same cause means Hide cannot be reached while the player is up. The older note editor and session details sheets have the same gap, but they are not part of this branch.",
+  "fix": "Give `ClipPlayer` its own shade: read `scenePhase` in it and draw `PrivacyShade()` over the player (and pause it) whenever the phase is not `.active`. Add 'open a clip, then look at the app switcher' to docs/guides/device-checklist-stage-2.md.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "The seam gives the camera two different times for one clip: the tap goes inside the file, the first frame goes on the page",
+  "file": "Core/Sources/ScrivnerCore/Hardware.swift",
+  "line": 79,
+  "grade": "should-fix",
+  "detail": "`ClipRequest.moment` is documented as 'when the owner asked for the clip' and as the moment to write inside the file. `clipStarted(_:at:)` (SessionController.swift:321-326) lists the clip at the moment the camera says its first frame was taken, and the decision record (docs/adr/0005-video-clips.md:44) says the real camera will report exactly that. The stand-in hides the gap because it starts at once and passes no `began` (SessionModel.swift:216-217).\n\nSequence with a real camera that takes 1.5 seconds to start: the file carries the tap inside it, and `session.json` says the first frame. I ran this through `MediaCheck` in a throwaway Core test and it reports: PROBLEM 'says it was made at 10:42:20 (Apple creation date) but session.json says 10:42:21'. The file's own header time, which the system stamps when recording starts, will then also disagree with the creation date in the same file.\n\nWhy it matters: the workbench reads times from the file, so it would place every such clip a second or more away from where the page puts it, and the checker would fail every real session. The only test of `began` (`testAClipTakesTheMomentTheCameraSaysItBegan`) uses 400 ms, which is inside the one-second allowance, so nothing catches it.",
+  "fix": "Settle it now in one sentence in Hardware.swift and the decision record: a camera that reports when it began writes that moment inside the file, and `ClipRequest.moment` is used only if it reports none. Add a Core test with a 1.5 second start checked through `MediaCheck`. The alternative is for `clipStarted` to keep `request.moment` as the clip's time and use `began` only for the position on the audio.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "No Mac run has yet looked inside a clip the app wrote, and a slow first start may fail that check when one does",
+  "file": "tools/mac-walkthrough.sh",
+  "line": 217,
+  "grade": "should-fix",
+  "detail": "The script stops at lines 217-218 when any walk fails, before the media report at line 255. In all three Intel logs (f46a64a, 0d59b81, 3e3eb68) `test5AClip` failed, and none contains the line 'what is inside the media files'. The 3e3eb68 log shows test5 failing again at WalkthroughTests.swift:582, the tile check. The Apple-silicon logs hold no output.\n\nSo plan requirements V22 and V24, and Review Focus 3's 'strict check of the paused clip', have never run on a `video/` file. Whether a stand-in clip really carries its creation date, has no place when none was given, and has no sound track when silent is not yet shown anywhere.\n\nOne concrete way it can fail on a slow Mac: the checker allows one second between the file's header time and `session.json`. The clip's time is taken in `prepareClip()` before the writer starts, and the header time is stamped by the system during `StandInVideo.start()`. The trace shows the first clip after a launch took 1342 ms (0d59b81) and 2314 ms (3e3eb68) to start, and that clip is in the session left for the checker. If the header is stamped late in the start, the run fails with 'says it was made at ...'. I could not establish when the system stamps it.",
+  "fix": "Do not call the stage done until a round gets past test5 and the `video/` lines of the media report have been read. If the header time proves late on a slow start, use the fallback the plan already names in Task 4 Step 2 (rewrite the header's creation times after `finish()`), or warm the writer up before the first clip.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "A clip that ends unasked with no file length is given the time until the camera answered, not the time until it ended",
+  "file": "Core/Sources/ScrivnerCore/SessionController.swift",
+  "line": 353,
+  "grade": "minor",
+  "detail": "`clipEnded(_:by:fileLengthMs:at:)` uses `ended` only for the line on the page. When `fileLengthMs` is nil, the length is measured to `clock.now()` (lines 353 and 358).\n\nSequence, run as a throwaway Core test: a clip runs 12 seconds, the app leaves the screen, and the answer arrives 40 seconds later with `at: left` and no file length. The clip is recorded as 52 seconds long. The trace from the hosted Mac shows the answer arriving 5 to 7 seconds after the app left, and an app that is suspended and woken later would add minutes.\n\nWhy it matters: the page and `session.json` overstate the clip's length and the checker warns that the file and the page disagree. The stand-in always supplies a length, so this cannot happen today. It waits for a real camera that is cut off before it can read its file.",
+  "fix": "In `clipEnded`, close the clip at `ended ?? clock.now()` instead of `clock.now()` on lines 353 and 358, and add a Core test with a late answer and no file length.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "A clip can carry a place although its row comes after 'Location off', if location is switched off between the tap and the camera's first frame",
+  "file": "Core/Sources/ScrivnerCore/SessionController.swift",
+  "line": 315,
+  "grade": "minor",
+  "detail": "The place is fixed in `prepareClip()` at the tap and handed to the camera to write inside the file. The clip is listed later, in `clipStarted`.\n\nSequence, run as a throwaway Core test: tap Video with location on, switch location off 0.7 seconds later, and the camera's first frame comes at 1.5 seconds. The page then reads 'Location off' followed by a clip that has a place, in `session.json` and in the file. During that gap `isClipRecording` is false, so the alert at SessionView.swift:115 leaves out its sentence about the clip keeping its place.\n\nWhy it matters: this is Review Focus 3, a place in a clip the owner believes is off. It cannot happen with the stand-in, which starts at once. It needs a real camera's start-up time and a quick owner. `testSwitchingLocationOffDuringAClipKeepsItsPlace` covers only a clip that has already begun.",
+  "fix": "Have Core say when a clip has been asked for but has not begun (`clipInFlight != nil`), and use that for the alert's sentence, or hold the location switch until the camera has answered. Pin the order with a Core test.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "After the app is closed with only a clip running, the app says the session 'was still recording' although the audio was paused or stopped",
+  "file": "App/Sources/AppModel.swift",
+  "line": 89,
+  "grade": "minor",
+  "detail": "Sequence: the owner pauses or stops the session, starts a clip (silent, as designed), and the app is closed mid-clip. At the next launch the open clip alone triggers recovery (SessionController.swift:214-239). What the owner then sees:\n- The list note reads '\"<title>\" was still recording when the app was last closed'.\n- The notice in the session reads 'The app was closed while this session was recording' (SessionModel.swift:454-456).\n- The page gains 'Interrupted (the app was closed unexpectedly)', drawn as a red recording line.\n\nA throwaway Core test on a stopped session also showed the recorder state reading 'Paused' afterwards instead of 'Stopped', because that Interrupted line becomes the last word about recording.\n\nWhy it matters: no audio is wrong. But an owner who paused to go off the record is told the session was recording when the app closed.",
+  "fix": "When no audio span was open at the cut-off, say 'a video clip was still being made when the app was last closed' in both sentences, and write the 'Video clip ended: an interruption' line instead of the recording-style Interrupted line.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ },
+ {
+  "title": "The extra time asked for when the app leaves the screen has no expiry handler",
+  "file": "App/Sources/SessionModel.swift",
+  "line": 272,
+  "grade": "minor",
+  "detail": "`beginBackgroundTask(withName:)` is called with no expiration handler. The task is ended only after `endClip` returns, which includes finishing the file and, on a session that was already finished, reading every file through for its checksum on the main thread (`settle` then `finish`).\n\nIf that ever runs past the time iOS allows (about half a minute), iOS terminates the app instead of suspending it. With the stand-in on a phone that is very unlikely. With the real microphone, that termination would also cut off the session audio that is meant to carry on in the background. The stage 1c list mentions moving the checksum work off the main thread but not this.",
+  "fix": "Pass an expiration handler that calls `UIApplication.shared.endBackgroundTask(granted)`. The clip is then left for the next-launch recovery rather than the app being terminated.",
+  "lens": "v2:24bc268d2750ab9d721cb915a60c813fb439909f35f77e3e8904aa10b79257b0"
+ }
+]
