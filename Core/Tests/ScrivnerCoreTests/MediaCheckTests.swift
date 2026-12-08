@@ -201,4 +201,67 @@ final class MediaCheckTests: XCTestCase {
         XCTAssertEqual(only(f, .warning, clipFile), "does not name the device that made it (make and model)")
         XCTAssertEqual(try check { $0[self.clipFile]?.make = nil }, [])
     }
+
+    // MARK: - Handwriting pictures
+
+    let inkFile = "ink/ink-0001.png"
+    /// `manifest()` with a handwriting block begun at 40 s.
+    func manifestWithInk() throws -> Manifest {
+        var t = SessionTimeline(title: "Check", participants: [], researcher: nil,
+                                device: DeviceInfo(model: "iPad14,1", os: "iPadOS 27.1", app: "0.1.0"),
+                                startLocation: place, at: moment(0), ids: SeededIdSource(seed: 3))
+        try t.startRecording(file: audioFile, at: moment(0))
+        try t.addPhoto(file: photoFile, gps: place, at: moment(10))
+        let clip = try t.startClip(file: clipFile, gps: nil, at: moment(20))
+        try t.endClip(id: clip, by: .user, at: moment(30))
+        try t.addInk(file: inkFile, data: "ink/ink-0001.drawing", strokes: [t.stroke(at: moment(40), bounds: [0, 0, 10, 10])],
+                     endAt: moment(41).wall, at: moment(40))
+        try t.endRecording(by: .stop, at: moment(60))
+        return t.manifest
+    }
+    func checkInk(_ picture: MediaFacts?) throws -> [CheckFinding] {
+        var facts = agreeing()
+        facts[inkFile] = picture
+        return MediaCheck.findings(for: try manifestWithInk(), facts: facts).filter { $0.subject == inkFile }
+    }
+
+    func testInkPicturesAreHandedToExifTool() throws {
+        XCTAssertEqual(MediaCheck.mediaPaths(in: try manifestWithInk()), [audioFile, photoFile, clipFile, inkFile])
+    }
+
+    func testAHandwritingPictureWithNothingInsideIsFine() throws {
+        XCTAssertEqual(try checkInk(MediaFacts()), [])
+    }
+
+    func testAHandwritingPictureWithItsBlocksTimeAndDeviceIsFine() throws {
+        var picture = MediaFacts()
+        picture.original = ExifDate("2026:11:23 10:42:50.120+05:45")
+        picture.make = "Apple"; picture.model = "iPad mini"
+        XCTAssertEqual(try checkInk(picture), [])
+    }
+
+    func testAHandwritingPictureWithAPlaceIsAProblem() throws {
+        var picture = MediaFacts()
+        picture.location = GeoPoint(lat: 27.7046, lon: 85.3076, alt: nil, accuracyM: nil)
+        XCTAssertEqual(try checkInk(picture), [CheckFinding(.problem, inkFile, "carries a place, which a handwriting picture must never do")])
+        var tucked = MediaFacts()
+        tucked.strayLocationTags = ["XMP-exif:GPSLatitude"]
+        XCTAssertEqual(try checkInk(tucked), [CheckFinding(.problem, inkFile,
+            "carries a place, which a handwriting picture must never do (found in XMP-exif:GPSLatitude)")])
+    }
+
+    func testAHandwritingPicturesTimeMustBeItsBlocks() throws {
+        var picture = MediaFacts()
+        picture.original = ExifDate("2026:11:23 10:45:50.120+05:45")
+        XCTAssertEqual(try checkInk(picture), [CheckFinding(.problem, inkFile,
+            "says it was made at 10:45:50 but session.json says 10:42:50")])
+        var wrongZone = MediaFacts()
+        wrongZone.original = ExifDate("2026:11:23 05:57:50.120+01:00")       // the same instant, another clock
+        XCTAssertEqual(try checkInk(wrongZone), [CheckFinding(.problem, inkFile,
+            "says its offset from UTC is +01:00 but session.json says +05:45")])
+    }
+
+    func testAHandwritingPictureThatCannotBeReadIsAProblem() throws {
+        XCTAssertEqual(try checkInk(nil), [CheckFinding(.problem, inkFile, "could not be read: ExifTool returned nothing for it")])
+    }
 }

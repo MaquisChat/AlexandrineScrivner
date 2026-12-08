@@ -136,7 +136,10 @@ extension Manifest {
                 }
                 checkHash(sha256, base + ".sha256", required: finished)
                 checkPoint(gps, base + ".gps")
-            case .ink(_, _, _, let sha256, _, let dataSha256, let strokes):
+            case .ink(_, let endAt, _, let sha256, _, let dataSha256, let strokes):
+                if let endAt, endAt < placement.at {
+                    found.add(base + ".endAt", "is before the block began")
+                }
                 checkHash(sha256, base + ".sha256", required: finished)
                 checkHash(dataSha256, base + ".dataSha256", required: finished)
                 for (strokeIndex, stroke) in strokes.enumerated() {

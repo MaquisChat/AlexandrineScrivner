@@ -78,22 +78,39 @@ public enum MediaCheck {
                         found.append(CheckFinding(.warning, path, "has no sound track although session.json says it has sound"))
                     }
                 }
-            case .marker, .text, .ink:
-                break   // Spec 6.3 asks nothing of handwriting files.
+            case .ink(let placement, _, let path, _, _, _, _):
+                // The workbench takes a handwriting picture for a photo. Nothing has to be inside
+                // it; but a place must never be, and a time that is inside must be the block's own.
+                guard Manifest.isTidyRelativePath(path), let file = readable(path, facts, &found) else { continue }
+                if file.location != nil || !file.strayLocationTags.isEmpty {
+                    found.append(CheckFinding(.problem, path, "carries a place, which a handwriting picture must never do" + whereFound(file)))
+                }
+                if let original = file.original, let stated = original.offset, let instant = original.instant {
+                    if apart(instant, placement.at) > instantToleranceMs {
+                        let (inFile, inSession) = moments(instant, placement.at, placement.utcOffset)
+                        found.append(CheckFinding(.problem, path, "says it was made at \(inFile) but session.json says \(inSession)"))
+                    } else if stated != placement.utcOffset {
+                        found.append(CheckFinding(.problem, path,
+                                                  "says its offset from UTC is \(stated.string) but session.json says \(placement.utcOffset.string)"))
+                    }
+                }
+            case .marker, .text:
+                break
             }
         }
         return found
     }
 
-    /// The files this check looks inside: every span's audio, every photo and every clip whose path
-    /// is a tidy relative path, in the order `session.json` lists them. These are what ExifTool is given.
+    /// The files this check looks inside: every span's audio, every photo, every clip and every
+    /// handwriting picture whose path is a tidy relative path, in the order `session.json` lists
+    /// them. These are what ExifTool is given. A block's drawing data is not looked inside.
     public static func mediaPaths(in manifest: Manifest) -> [String] {
         var paths = manifest.spans.map(\.file)
         for item in manifest.items {
             switch item {
-            case .photo(_, let file, _, _), .video(_, _, _, _, let file, _, _):
+            case .photo(_, let file, _, _), .video(_, _, _, _, let file, _, _), .ink(_, _, let file, _, _, _, _):
                 paths.append(file)
-            case .marker, .text, .ink:
+            case .marker, .text:
                 break
             }
         }

@@ -52,6 +52,18 @@ A marker is a line the app writes on the page itself. Its `type` is one of eight
 - `location-off`, `location-on`: the owner switched location stamping. A session started with location off has `location-off` as its second line.
 - `clip-ended`: a video clip ended without the owner asking, written at the moment it ended. `detail` is `background` (the app left the screen), `lock` (the screen locked), `interruption`, or `not-saved` (the clip could not be kept and is not on the page). The clip's own item also carries the reason in `endedBy`. This marker says nothing about the audio, which carries on.
 
+## Handwriting
+
+A handwriting block (`kind` `ink`) is two files with one number: `ink/ink-0001.png`, the block as a picture, and `ink/ink-0001.drawing`, the same strokes as Apple's drawing data (PencilKit), kept so the block can be opened and changed again. The schema gives the keys; this is what they mean.
+
+- **A stroke's `bounds` are in points on the block's own canvas**: the origin is the block's top-left corner, x runs to the right and y down. The four numbers are x, y, width and height of the box around the stroke, including the width of its ink.
+- **The picture is drawn from that same corner at 2 pixels to a point**, dark ink on an opaque white ground, whatever the device's appearance was. It runs to a little past the ink's right and bottom edges. So a stroke at `bounds` x, y is at pixel 2x, 2y of the picture.
+- **The picture never carries a place.** It may carry the block's time (`at`), the offset from UTC and the device's make and model. The research workbench takes any `.png` for a photo, so a place inside one would be imported as a located photo.
+- **`strokes` lists the strokes that are in the drawing data now, in drawing order.** A stroke's `at` is the start time the drawing data itself keeps for that stroke, to the millisecond, so the two can be matched.
+- **A block that is changed later keeps its `at`, `spanId`, `offsetMs`, its two file names and its place among the items**, even if its first stroke is erased. Strokes added later carry their own times and their own places on the audio.
+- **`endAt` is when the latest stroke still in the block ended.** It is never before `at`.
+- **Nothing records that a stroke was erased.** A block with every stroke erased is taken out of the session and its two files are deleted.
+
 ## Versions
 
 Both the schema and the recorder's reader refuse keys they do not know. That is deliberate: a reader never half-understands a file. It also means that **any change to what `session.json` may contain, even one new optional key, is a new `version` number**, with a new schema file beside this one. A reader refuses a version it does not know and says so, rather than guessing.

@@ -43,10 +43,12 @@ final class CheckReportTests: XCTestCase {
         XCTAssertNil(CheckArguments(["a", "--exiftool"]))
         XCTAssertTrue(CheckArguments.usage.contains("scrivner-check [--media] [--exiftool PATH] FOLDER..."))
     }
-    func testMediaPathsAreTheTidyListedPhotosClipsAndAudio() throws {
+    func testMediaPathsAreTheTidyListedPhotosClipsHandwritingPicturesAndAudio() throws {
         var manifest = SchemaSamplesTests.allKinds()
+        // A block's picture is looked inside; its drawing data is not.
         XCTAssertEqual(MediaCheck.mediaPaths(in: manifest),
-                       ["audio/audio-001.m4a", "audio/audio-002.m4a", "photos/photo-0001.heic", "video/clip-0001.mov", "video/clip-0002.mov"])
+                       ["audio/audio-001.m4a", "audio/audio-002.m4a", "photos/photo-0001.heic", "video/clip-0001.mov",
+                        "ink/ink-0001.png", "video/clip-0002.mov"])
         manifest.spans[0].file = "../outside.m4a"
         XCTAssertEqual(MediaCheck.mediaPaths(in: manifest).first, "audio/audio-002.m4a")
     }

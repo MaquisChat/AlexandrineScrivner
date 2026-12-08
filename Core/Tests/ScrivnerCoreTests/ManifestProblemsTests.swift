@@ -74,6 +74,20 @@ final class ManifestProblemsTests: XCTestCase {
         var closed = withStroke(span, 70_000); closed.spans[0].durationMs = 69_000; closed.spans[0].endedBy = .stop
         XCTAssertEqual(paths(closed), ["items[1].strokes[0].offsetMs"])
     }
+    func testAnInkBlockCannotEndBeforeItBegan() {
+        let at = base().items[0].placement.at
+        func ending(_ endAt: Instant?) -> Manifest {
+            var m = base()
+            var p = m.items[0].placement; p.id = "00000000-0000-7000-8000-000000000003"
+            m.items.append(.ink(p, endAt: endAt, file: "ink/ink-0001.png", sha256: nil, data: "ink/ink-0001.drawing", dataSha256: nil,
+                                strokes: [InkStroke(at: at, spanId: nil, offsetMs: nil, bounds: [0, 0, 1, 1])]))
+            return m
+        }
+        XCTAssertEqual(paths(ending(nil)), [])
+        XCTAssertEqual(paths(ending(at)), [])
+        XCTAssertEqual(paths(ending(at.adding(milliseconds: 4_000))), [])
+        XCTAssertEqual(paths(ending(at.adding(milliseconds: -1))), ["items[1].endAt"])
+    }
     func testFinishedNeedsClosedSpansAndHashes() {
         XCTAssertEqual(paths(base(), finished: true), ["spans[0].endedBy", "spans[0].sha256"])
     }
