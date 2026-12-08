@@ -186,9 +186,15 @@ public enum SessionStore {
     ///
     /// A photo, clip or handwriting block with a missing file is removed. A span with no audio file
     /// is removed, and whatever was placed on it keeps its time but loses its place on the audio.
+    /// For a video clip an empty file counts as missing: a camera makes the file before it has
+    /// anything to put in it.
     public static func droppingMissingFiles(from manifest: Manifest, in folder: SessionFolder) -> (manifest: Manifest, dropped: [String]) {
         func isMissing(_ path: String) -> Bool {
             !FileManager.default.fileExists(atPath: folder.url(forRelativePath: path).path)
+        }
+        func isEmpty(_ path: String) -> Bool {
+            let size = (try? FileManager.default.attributesOfItem(atPath: folder.url(forRelativePath: path).path))?[.size] as? NSNumber
+            return size?.intValue == 0
         }
         var result = manifest
         var dropped: [String] = []
@@ -204,8 +210,10 @@ public enum SessionStore {
         result.items.removeAll { item in
             let missing: [String]
             switch item {
-            case .photo(_, let file, _, _), .video(_, _, _, _, let file, _, _):
+            case .photo(_, let file, _, _):
                 missing = [file].filter(isMissing)
+            case .video(_, _, _, _, let file, _, _):
+                missing = [file].filter { isMissing($0) || isEmpty($0) }
             case .ink(_, _, let file, _, let data, _, _):
                 missing = [file, data].filter(isMissing)
             case .marker, .text:

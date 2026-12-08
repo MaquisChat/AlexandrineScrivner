@@ -68,6 +68,22 @@ public enum Place {
     }
 }
 
+/// Everything the camera needs to shoot one video clip for a session: where to write it, the
+/// moment and place to write inside it, and whether it may have sound. Made by
+/// `SessionController.prepareClip()`, and answered exactly once with `clipEnded` or `clipFailed`.
+public struct ClipRequest: Equatable, Sendable {
+    /// The clip's path as `session.json` will list it.
+    public let file: String
+    /// Where to write the file.
+    public let url: URL
+    /// When the owner asked for the clip.
+    public let moment: Moment
+    /// The place to write inside the file, or nil for none.
+    public let place: GeoPoint?
+    /// Whether the clip may have sound: true only if audio was being recorded when it was asked for.
+    public let sound: Bool
+}
+
 /// Everything the camera needs to take one photo for a session: where to write it, and the
 /// moment and place to write inside it. Made by `SessionController.preparePhoto()`.
 public struct PhotoRequest: Equatable, Sendable {

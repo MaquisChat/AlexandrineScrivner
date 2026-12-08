@@ -1,4 +1,5 @@
 import Foundation
+import XCTest
 @testable import ScrivnerCore
 
 /// A clock the test moves by hand. Host time and wall time advance together unless told otherwise.
@@ -54,4 +55,17 @@ final class FakeLocation: LocationProviding {
     func fix(at instant: Instant) {
         latest = LocationFix(lat: 27.7046, lon: 85.3076, alt: 1300, horizontalAccuracyM: 5, verticalAccuracyM: 3, at: instant)
     }
+}
+
+/// Shoots a whole clip the way a camera would: asked for, begun (a few bytes on disk), then ended
+/// `seconds` later. Returns what the camera was handed.
+@discardableResult
+func film(_ c: SessionController, seconds: Double, by reason: ClipEnd = .user, clock: FakeClock, fileLengthMs: Int? = nil,
+          file: StaticString = #filePath, line: UInt = #line) throws -> ClipRequest {
+    let request = try XCTUnwrap(c.prepareClip(), "a clip is already being made", file: file, line: line)
+    try Data("clip".utf8).write(to: request.url)
+    c.clipStarted(request)
+    clock.advance(seconds)
+    c.clipEnded(request, by: reason, fileLengthMs: fileLengthMs)
+    return request
 }

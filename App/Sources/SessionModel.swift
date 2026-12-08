@@ -223,6 +223,15 @@ extension SessionNotice {
             return "\(files.count == 1 ? "One file" : "\(files.count) files") this session listed \(files.count == 1 ? "is" : "are") no longer in its folder and \(files.count == 1 ? "has" : "have") been taken off the page: \(files.joined(separator: ", "))."
         case .filesNotListed(let files):
             return "\(files.count == 1 ? "One file" : "\(files.count) files") in this session's folder \(files.count == 1 ? "is" : "are") not on its page (saved just before the app was closed): \(files.joined(separator: ", ")). You can find \(files.count == 1 ? "it" : "them") in the Files app."
+        case .clipEnded(let reason):
+            switch reason {
+            case .background: return "The video clip ended when the app left the screen. It was not started again."
+            case .lock: return "The video clip ended when the phone locked. It was not started again."
+            case .interruption: return "The video clip ended because of an interruption. It was not started again."
+            case .user, .stop: return "The video clip ended."
+            }
+        case .clipNotSaved: return "The video clip could not be saved and is not on the page."
+        case .clipCutShort: return "The video clip stopped because of a problem. What was recorded before that has been kept, but it may not play."
         case .recovered(let dropped):
             if dropped.isEmpty {
                 return "The app was closed while this session was recording. Everything saved up to then has been kept."
