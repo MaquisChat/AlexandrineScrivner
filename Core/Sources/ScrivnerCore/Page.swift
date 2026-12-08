@@ -9,7 +9,9 @@ public struct PageRow: Equatable, Sendable, Identifiable {
         case photo(file: String)
         /// `note` says anything worth knowing about the clip: `no sound`, `still recording`, why it ended.
         case video(file: String, length: String?, note: String?)
-        case ink(file: String)
+        /// Handwriting, as its picture. `width` and `height` are the picture's size in points
+        /// (`InkArea.pictureSize`), known before the picture is read.
+        case ink(file: String, width: Double, height: Double)
     }
 
     public let id: String
@@ -59,8 +61,9 @@ public struct Page: Equatable, Sendable {
                 content = .video(file: file, length: durationMs.map(Wording.length(milliseconds:)),
                                  note: Self.clipNote(endedBy: endedBy, sound: sound))
                 isStillRecording = endedBy == nil
-            case .ink(_, _, let file, _, _, _, _):
-                content = .ink(file: file)
+            case .ink(_, _, let file, _, _, _, let strokes):
+                let size = InkArea.pictureSize(strokes: strokes.map(\.bounds))
+                content = .ink(file: file, width: size.width, height: size.height)
             }
             return PageRow(id: placement.id, time: Wording.clock(placement.at, offset: placement.utcOffset, style: style),
                            content: content, isOnAudio: placement.spanId != nil,

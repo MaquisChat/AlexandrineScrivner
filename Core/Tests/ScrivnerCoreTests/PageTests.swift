@@ -124,4 +124,15 @@ final class PageTests: XCTestCase {
         XCTAssertTrue(NotesMarkdown.render(m).contains("*Interrupted (the app was closed unexpectedly)*"))
         XCTAssertEqual(Page(m, style: .twentyFourHour).rows.last?.content, .marker("Interrupted (the app was closed unexpectedly) · local time, UTC+0"))
     }
+
+    func testAnInkRowCarriesItsPicturesSize() throws {
+        let manifest = SchemaSamplesTests.allKinds()
+        let rows = Page(manifest, style: .twentyFourHour).rows
+        let ink = rows.compactMap { row -> PageRow.Content? in
+            if case .ink = row.content { return row.content }
+            return nil
+        }
+        // Its strokes are [12, 40.5, 180, 22] and [12, 70, 96, 20]: the picture runs to 12 points past them.
+        XCTAssertEqual(ink, [.ink(file: "ink/ink-0001.png", width: 204, height: 102)])
+    }
 }

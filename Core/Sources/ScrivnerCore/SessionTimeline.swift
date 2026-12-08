@@ -26,6 +26,8 @@ public enum TimelineError: Error, Equatable {
     case clipAlreadyOpen
     case nothingToRecover
     case cannotRemoveMarker
+    /// A handwriting block is listed only once it has a stroke.
+    case emptyInk
 }
 
 /// How long a clip is taken to be when it is closed.
@@ -328,6 +330,45 @@ public struct SessionTimeline: Sendable {
         return placement.id
     }
 
+    // MARK: - Handwriting
+
+    /// Where on the audio a stroke begun at `moment` falls: on the span that was recording then,
+    /// never past the end of its audio; nowhere when nothing was recording.
+    public func strokePlacement(at moment: Moment) -> (spanId: String?, offsetMs: Int?) {
+        position(at: moment)
+    }
+
+    /// A stroke as the session keeps it: its own time, its place on the audio, its box on the block's canvas.
+    public func stroke(at moment: Moment, bounds: [Double]) -> InkStroke {
+        let position = position(at: moment)
+        return InkStroke(at: moment.wall, spanId: position.spanId, offsetMs: position.offsetMs, bounds: bounds)
+    }
+
+    /// Lists a handwriting block. `moment` is when its first stroke began: the block's time and
+    /// its place on the audio. A block must have a stroke.
+    @discardableResult
+    public mutating func addInk(file: String, data: String, strokes: [InkStroke], endAt: Instant?, at moment: Moment) throws -> String {
+        guard !needsRecovery else { throw TimelineError.needsRecovery }
+        guard !strokes.isEmpty else { throw TimelineError.emptyInk }
+        let placement = place(at: moment)
+        manifest.items.append(.ink(placement, endAt: endAt, file: file, sha256: nil, data: data, dataSha256: nil, strokes: strokes))
+        return placement.id
+    }
+
+    /// The strokes now in a block, and when the latest of them ended. The block keeps its time,
+    /// its place on the audio, its files and its place on the page, whatever was added or erased.
+    public mutating func setInk(id: String, strokes: [InkStroke], endAt: Instant?) throws {
+        guard !needsRecovery else { throw TimelineError.needsRecovery }
+        for index in manifest.items.indices {
+            if case .ink(let p, _, let file, let sha256, let data, let dataSha256, _) = manifest.items[index], p.id == id {
+                manifest.items[index] = .ink(p, endAt: endAt, file: file, sha256: sha256, data: data,
+                                             dataSha256: dataSha256, strokes: strokes)
+                return
+            }
+        }
+        throw TimelineError.noSuchItem(id)
+    }
+
     /// Starts a clip. One clip at a time. `sound` is whether the camera was asked for sound; when
     /// it is not said, the clip has sound only if audio is being recorded at this moment.
     @discardableResult
@@ -459,14 +500,20 @@ public struct SessionTimeline: Sendable {
     /// made during it is only reported afterwards; its position is then kept inside the span's audio.
     private mutating func place(at moment: Moment) -> Placement {
         let id = ids.next(at: moment.wall)
+        let position = position(at: moment)
+        return Placement(id: id, at: moment.wall, utcOffset: moment.utcOffset, spanId: position.spanId, offsetMs: position.offsetMs)
+    }
+
+    /// The span that was recording at `moment`, and how far into its audio that moment is.
+    private func position(at moment: Moment) -> (spanId: String?, offsetMs: Int?) {
         let covering = spanHostRanges.last { range in
             moment.host >= range.start && (range.end.map { moment.host <= $0 } ?? true)
         }
         if let covering, let span = manifest.spans.first(where: { $0.id == covering.spanId }) {
             var offset = max(0, Self.milliseconds(from: covering.start, to: moment.host))
             if let duration = span.durationMs { offset = min(offset, duration) }
-            return Placement(id: id, at: moment.wall, utcOffset: moment.utcOffset, spanId: span.id, offsetMs: offset)
+            return (span.id, offset)
         }
-        return Placement(id: id, at: moment.wall, utcOffset: moment.utcOffset, spanId: nil, offsetMs: nil)
+        return (nil, nil)
     }
 }

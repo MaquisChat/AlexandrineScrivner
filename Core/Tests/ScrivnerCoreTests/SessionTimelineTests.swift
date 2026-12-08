@@ -313,4 +313,103 @@ final class SessionTimelineTests: XCTestCase {
         try back.recoverAfterCrash(spanDurationMs: nil, clipDurationsMs: ["video/clip-0001.mov": 40_000], at: moment(900))
         XCTAssertEqual(back.manifest.items.last?.placement.at, moment(140).wall)
     }
+
+    // MARK: - Handwriting
+
+    private func strokes(of item: Item) -> [InkStroke] {
+        if case .ink(_, _, _, _, _, _, let strokes) = item { return strokes }
+        return []
+    }
+
+    func testAnInkBlockIsListedAtItsFirstStroke() throws {
+        var t = newTimeline()
+        let span = try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let first = t.stroke(at: moment(65), bounds: [12, 40.5, 180, 22])
+        let id = try t.addInk(file: "ink/ink-0001.png", data: "ink/ink-0001.drawing", strokes: [first],
+                              endAt: moment(66).wall, at: moment(65))
+        guard case .ink(let p, let endAt, let file, let sha, let data, let dataSha, let listed) = t.manifest.items[1] else { return XCTFail() }
+        XCTAssertEqual(p.id, id)
+        XCTAssertEqual(p.at, moment(65).wall)
+        XCTAssertEqual(p.spanId, span)
+        XCTAssertEqual(p.offsetMs, 65_000)
+        XCTAssertEqual(endAt, moment(66).wall)
+        XCTAssertEqual([file, data], ["ink/ink-0001.png", "ink/ink-0001.drawing"])
+        XCTAssertNil(sha); XCTAssertNil(dataSha)
+        XCTAssertEqual(listed, [InkStroke(at: moment(65).wall, spanId: span, offsetMs: 65_000, bounds: [12, 40.5, 180, 22])])
+        XCTAssertEqual(t.manifest.problems(finished: false), [])
+    }
+
+    func testAnInkBlockMustHaveAStroke() throws {
+        var t = newTimeline()
+        XCTAssertThrowsError(try t.addInk(file: "ink/ink-0001.png", data: "ink/ink-0001.drawing", strokes: [],
+                                          endAt: nil, at: moment(5))) {
+            XCTAssertEqual($0 as? TimelineError, .emptyInk)
+        }
+        XCTAssertEqual(t.manifest.items.count, 0)
+    }
+
+    func testStrokesAreReplacedWithoutMovingTheBlock() throws {
+        var t = newTimeline()
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        try t.addText("before", at: moment(10))
+        let a = t.stroke(at: moment(20), bounds: [0, 0, 10, 10])
+        let id = try t.addInk(file: "ink/ink-0001.png", data: "ink/ink-0001.drawing", strokes: [a], endAt: nil, at: moment(20))
+        try t.addText("after", at: moment(30))
+        let b = t.stroke(at: moment(40), bounds: [0, 20, 10, 10])
+        try t.setInk(id: id, strokes: [b], endAt: moment(41).wall)
+        XCTAssertEqual(t.manifest.items.map(\.kind), ["marker", "text", "ink", "text"])
+        guard case .ink(let p, let endAt, _, _, _, _, let listed) = t.manifest.items[2] else { return XCTFail() }
+        XCTAssertEqual(p.at, moment(20).wall)          // the block keeps its time although its first stroke went
+        XCTAssertEqual(p.offsetMs, 20_000)
+        XCTAssertEqual(endAt, moment(41).wall)
+        XCTAssertEqual(listed.map(\.offsetMs), [40_000])
+        XCTAssertThrowsError(try t.setInk(id: "nope", strokes: [b], endAt: nil)) { XCTAssertEqual($0 as? TimelineError, .noSuchItem("nope")) }
+        let note = t.manifest.items[1].placement.id
+        XCTAssertThrowsError(try t.setInk(id: note, strokes: [b], endAt: nil)) { XCTAssertEqual($0 as? TimelineError, .noSuchItem(note)) }
+    }
+
+    func testAStrokeMadeWhilePausedHasNoPlaceOnTheAudio() throws {
+        var t = newTimeline()
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        try t.endRecording(by: .pause, at: moment(10))
+        let stroke = t.stroke(at: moment(15), bounds: [0, 0, 10, 10])
+        XCTAssertNil(stroke.spanId); XCTAssertNil(stroke.offsetMs)
+        XCTAssertEqual(stroke.at, moment(15).wall)
+        let nowhere = t.strokePlacement(at: moment(15))
+        XCTAssertNil(nowhere.spanId); XCTAssertNil(nowhere.offsetMs)
+    }
+
+    func testAStrokeBegunBeforeAPauseAndReportedAfterLandsOnTheClosedSpan() throws {
+        var t = newTimeline()
+        let span = try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        try t.endRecording(by: .pause, audioDurationMs: 9_500, at: moment(10))
+        let early = t.stroke(at: moment(9), bounds: [0, 0, 10, 10])
+        XCTAssertEqual(early.spanId, span); XCTAssertEqual(early.offsetMs, 9_000)
+        let late = t.stroke(at: moment(9.8), bounds: [0, 0, 10, 10])
+        XCTAssertEqual(late.spanId, span); XCTAssertEqual(late.offsetMs, 9_500)     // never past the audio that was kept
+        XCTAssertEqual(late.at, moment(9.8).wall)                                    // its own time is not changed
+    }
+
+    func testStrokeOffsetsComeFromTheSteadyClock() throws {
+        var t = newTimeline()
+        try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let offsets = [t.stroke(at: moment(65), bounds: [0, 0, 1, 1]),
+                       t.stroke(at: moment(70, wallShiftMs: 3_600_000), bounds: [0, 0, 1, 1]),
+                       t.stroke(at: moment(300, wallShiftMs: -90_000), bounds: [0, 0, 1, 1])].map(\.offsetMs)
+        XCTAssertEqual(offsets, [65_000, 70_000, 300_000])
+    }
+
+    func testClosingASpanStillPullsStrokesBackInsideTheAudio() throws {
+        var t = newTimeline()
+        let span = try t.startRecording(file: "audio/audio-001.m4a", at: moment(0))
+        let a = t.stroke(at: moment(5), bounds: [0, 0, 1, 1])
+        let b = t.stroke(at: moment(9.9), bounds: [0, 0, 1, 1])
+        try t.addInk(file: "ink/ink-0001.png", data: "ink/ink-0001.drawing", strokes: [a, b], endAt: nil, at: moment(5))
+        try t.endRecording(by: .pause, audioDurationMs: 9_000, at: moment(10))
+        let listed = strokes(of: t.manifest.items[1])
+        XCTAssertEqual(listed.map(\.offsetMs), [5_000, 9_000])
+        XCTAssertEqual(listed.map(\.spanId), [span, span])
+        XCTAssertEqual(listed[1].at, moment(9.9).wall)
+        XCTAssertEqual(t.manifest.problems(finished: false), [])
+    }
 }
