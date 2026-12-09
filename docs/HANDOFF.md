@@ -1,0 +1,176 @@
+# Handoff, 9 December 2026
+
+For the agent who takes this work over. The owner will come back afterwards to
+run the checks on their own devices and to review the code. Read this page,
+then `docs/reviews/2026-12-08/README.md`, then the design in
+`docs/superpowers/specs/2026-11-23-field-notebook-recorder-design.md`.
+
+## The owner
+
+- Not a programmer. Report in plain language, briefly, with no jargon.
+- Refer to the owner as "they".
+- Their devices: an iPhone 17 Pro and an iPad mini (6th generation) with an
+  off-brand stylus, both on version 27; an M-series Mac. A free developer
+  account. None of these has been connected to this work yet.
+
+## Rules that must be kept
+
+- The repository is public. No personal names, email addresses, team ids,
+  device names or identifiers in any commit, file or log.
+- Never commit audio, video or photos from test runs.
+- Do not open a pull request and do not merge anything into `main` unless the
+  owner asks. The owner wants to review the code first.
+- Never push to `main`. Never force-push. Do not create throwaway branches on
+  GitHub.
+- If a permission is refused, do not work around it; say what is blocked.
+- The workbench ("amanuensis", `MaquisChat/AlexandrineOxiana`) is read-only
+  for this work unless the owner gives write access.
+- Writing in the repository is plain English a non-programmer can follow. Look
+  at the existing documents and comments and match them.
+
+## What exists
+
+| Part | Where | State |
+|---|---|---|
+| Design | `docs/superpowers/specs/` | Done |
+| Plans, one per stage | `docs/superpowers/plans/` | Stages 2 and 3 lack their execution records |
+| Decisions | `docs/adr/`, `docs/judgment-calls-*.md` | Kept up to 8 December |
+| Session folder format, with a worked example | `format/` | Done |
+| Logic with no screen or hardware (Swift package) | `Core/` | 349 tests pass on Linux |
+| Session checker | `Core/` (`scrivner-check`), `tools/mac-check-session.sh` | Done |
+| The app (SwiftUI, UIKit, PencilKit; project made by XcodeGen) | `App/` | Every screen exists; see below |
+| Stage 0 test app | `spike/` | Written and compiled; never run on a device |
+| Owner's guides | `docs/guides/` | Need the corrections listed in the review |
+
+**The microphone, the camera and location in the app are stand-ins.** The app
+writes a silent recording, a drawn picture and a drawn clip, and stores no
+place. Handwriting is real. The real hardware is to be wired in only after the
+stage 0 trial has run on the owner's iPhone, because that trial decides how the
+audio is built (design, section 7). There is no plan written for that stage yet.
+
+## Branches
+
+All work is on `stage-3`. It contains every earlier branch (`foundations`,
+`checker`, `stage-1a`, `stage-1b`, `stage-2`). `main` has none of it.
+`stage-0-spike` holds the test app. `ci-probe` is a leftover and can be
+ignored; do not delete branches without asking the owner.
+
+Work on `stage-3`, in small commits.
+
+## How to check your work
+
+There is no Mac here. Three levels of checking:
+
+1. **Linux, at once.** `tools/dev/linux-swift.sh` installs Swift. Then
+   `swift test --package-path Core`. The app cannot be compiled on Linux, but
+   its files can be checked for syntax:
+   `swiftc -frontend -parse App/Sources/*.swift App/UITests/*.swift`.
+2. **A Mac hosted by GitHub, on every push** (the workflow "Mac checks",
+   `.github/workflows/mac.yml`). It compiles the app and walks through it in an
+   iPhone simulator ("phone" suite) and an iPad mini simulator ("pad" suite,
+   the walks named `testPad…`). The walks are in `App/UITests/`.
+3. **The owner's devices.** Not available to you.
+
+Using the hosted Mac:
+
+- A line `Walks: test5AClip testPad3LargestTextInTheDark` in the newest
+  commit's message runs only those walks and skips the compile checks. With no
+  such line, everything runs.
+- A new push to a branch cancels that branch's run in progress. Wait for a run
+  before pushing again.
+- Only the Intel Mac (`macos-15-intel`) reliably gets a machine; the other kind
+  usually waits and is cancelled. That is not a failure of the code. The Intel
+  Mac is slow: a walk takes five to ten minutes.
+- Downloads of saved files from a run may be blocked. Everything needed is
+  printed into the job's log, including small screenshots.
+  `tools/dev/mac-round.sh FULL_SHA` waits for a run and saves the logs;
+  `python3 tools/dev/extract-shots.py LOG OUT_DIR` pulls the screenshots and
+  screen descriptions out of a log. If `mac-round.sh` returns while a job is
+  still going, ask directly:
+  `gh api repos/MaquisChat/AlexandrineScrivner/actions/runs/<id>/jobs`, then
+  `gh api repos/MaquisChat/AlexandrineScrivner/actions/jobs/<job>/logs`.
+- Look at the screenshots yourself. Several past faults were visible only
+  there.
+- The test tool's "can be tapped" answer has been true for a row scrolled off
+  the screen. To ask whether something is on screen, compare positions.
+- In the simulator the app writes a trace file (`App/Sources/Trace.swift`);
+  the script prints it into the log when a walk fails.
+
+## The last Mac run (commit dd748a4, every walk asked for)
+
+- **iPad suite:** `testPad0AStrokeDoesNotMoveThePage`, `testPad1WritingByHand`
+  and `testPad2ClosedWhileWriting` passed (349 s, 573 s, 274 s). That is the
+  first time the eleven page repairs and these walks have run, and they are
+  much quicker than the review feared.
+  `testPad3LargestTextInTheDark` failed at
+  `App/UITests/PadWalkthroughTests.swift:1059`: "the typed note is on the
+  page". With the largest text, in the dark appearance, the note typed before
+  taking the pen was not found within a minute. Not yet looked into: it may be
+  the walk (the note is off screen and is not reported) or the app (the note
+  was not kept). The log has the screenshots.
+- **Phone suite:** failed without a verdict. The walk step never reported an
+  end after 49 minutes and GitHub no longer has the log. Run it again; if it
+  repeats, run the walks in two or three groups with `Walks:` lines to find
+  the one that hangs. The phone walks last passed singly on `stage-2`
+  (`test5AClip` at 3acd604); `test7InkOnThePhone` has never run.
+
+## The work, in order
+
+Each item is done when the hosted Mac passes it and you have looked at the
+screenshots.
+
+1. **Get a verdict on the phone suite** and make `test7InkOnThePhone` pass.
+2. **`testPad3LargestTextInTheDark`:** find the cause and correct it.
+3. **The iPad walks:** the open points in the review (split `testPad1` in
+   three; remember the measured room between strokes; skip the wait when the
+   writing area is already there) are now less pressing, since the walks fit.
+   Do them only if the walks prove unreliable. Do replace "can be tapped" with
+   positions wherever it is used to mean "on screen".
+4. **Video clips: the open findings** listed in
+   `docs/reviews/2026-12-08/README.md` (24 open, plus nine that no second
+   reader challenged; challenge those before acting on them). The largest:
+   - A clip cut off while the microphone was paused or stopped is reported as
+     an interrupted recording, and a stopped session comes back as "Paused".
+     The correction was decided: a marker for a clip that ended by itself,
+     separate from the one for cut-off audio, in
+     `Core/Sources/ScrivnerCore/SessionController.swift`, with its own
+     sentences in the app. Write the Core tests first.
+   - A clip that fails or is lost at Stop is never reported
+     (`App/Sources/SessionView.swift`).
+   - "no sound" is cut short in the small camera view, and in the plain layout
+     it is the only place the words appear (`App/Sources/CameraTile.swift`).
+   - The owner's stage 2 checklist has steps in an order that cannot be
+     followed; `docs/guides/mac-setup.md` names the wrong branch.
+5. **An independent check of the eleven iPad page repairs**
+   (`ipad-page-findings.json` and `ipad-page-repairs.json` in the review
+   folder). Have a reader who did not write them try to show each is wrong.
+6. **A review of the whole of `stage-3`** against its plan and
+   `docs/adr/0006-handwriting.md`, then correct what stands.
+7. **One clean run of everything** with no `Walks:` line.
+8. **Records:** the execution record in the stage 2 and stage 3 plans, a
+   "How it was checked" section, the judgment calls brought up to date, the
+   owner's checklists for stages 2 and 3 read once more against the app as it
+   now is, and the README.
+9. **Update this page** with what you did, what you left and why.
+
+## Leave for the owner
+
+- **A decision:** on the iPad the writing area grows past the foot of the
+  screen and the page does not follow. The design says growing never moves the
+  page under the hand. The other choice is to follow after a pause in writing.
+  Do not change this; the owner has been asked.
+- **The stage 0 trial** on the iPhone and the stylus trial on the iPad
+  (`docs/spike/test-protocol.md`, `docs/guides/mac-setup.md`).
+- **The real microphone, camera and location.** If time allows, you may write
+  the plan for this stage so it is ready, marked as waiting on the trial's
+  results. Do not build it on guesses.
+- **The device checklists** in `docs/guides/`.
+- **The importer in the workbench** (design, section 9;
+  `docs/compatibility/`). Only with the owner's say and write access there.
+- **Merging into `main`.**
+
+## When you finish
+
+Tell the owner, in plain language: what now passes on the hosted Mac, what you
+changed, what you chose not to do and why, and anything that looked wrong but
+that you could not settle. They will then install the app and review the code.
