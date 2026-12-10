@@ -58,6 +58,18 @@ final class WalkthroughTests: Walk {
 
     // MARK: - The walks
 
+    /// Wait for the sheet to reach its destination before using any controls on the next screen.
+    /// A simulator can miss a tap while changing screens. Retry once if the same control is still there.
+    private func changeSettingsScreen(tapping control: XCUIElement, until arrived: () -> Bool) -> Bool {
+        for _ in 0..<2 {
+            if arrived() { return true }
+            guard eventually(within: 30, { control.exists && control.isHittable }) else { break }
+            control.tap()
+            if eventually(within: 8, arrived) { return true }
+        }
+        return eventually(within: 45, arrived)
+    }
+
     /// The list when empty, settings, and a session started with location off; then deleting it.
     func test1ListSettingsAndDeleting() {
         // This walk's camera stops by itself two seconds into a clip, to show what the owner is told.
@@ -67,7 +79,11 @@ final class WalkthroughTests: Walk {
         XCTAssertTrue(element("trial-banner").exists, "the list says this version records nothing real")
         shot("empty-list")
 
-        press(button("settings"), "settings")
+        let done = button("settings-done")
+        guard changeSettingsScreen(tapping: button("settings"), until: { done.exists && done.isHittable }) else {
+            XCTFail("Settings did not open")
+            return
+        }
         let toggle = app.switches["location-default"]
         XCTAssertTrue(toggle.waitForExistence(timeout: 60))
         XCTAssertEqual(toggle.value as? String, "1", "location should be on when the app is first installed")
@@ -78,7 +94,11 @@ final class WalkthroughTests: Walk {
         }
         XCTAssertEqual(toggle.value as? String, "0")
         shot("settings")
-        press(button("settings-done"), "settings-done")
+        let newSession = button("new-session")
+        guard changeSettingsScreen(tapping: done, until: { !done.exists && newSession.isHittable }) else {
+            XCTFail("Settings did not close")
+            return
+        }
 
         startSession()
         XCTAssertEqual(recorderState, "recording")
