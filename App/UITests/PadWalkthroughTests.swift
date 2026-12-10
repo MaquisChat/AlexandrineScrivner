@@ -1047,16 +1047,20 @@ final class PadWalkthroughTests: Walk {
             return
         }
 
-        // A typed note. With text this large and the keyboard up there is little of the page in
-        // view, so the note is looked for once the pen is in hand and the keyboard has gone.
+        // Check the words in the field before Return. Once the pen is in hand and the keyboard
+        // has gone, check the same words on the page.
         take("keyboard")
+        let field = element("note-field")
+        let text = "Large text."
         if !noteFieldTakesKeyboard() {
-            press(element("note-field"), "note-field")
+            press(field, "note-field")
         }
-        app.typeText("Large text.\n")
+        field.typeText(text)
+        XCTAssertTrue(eventually { typedSoFar == text }, "the whole note is in the field before Return: \"\(typedSoFar)\"")
         shot("pad3-largest-text-typing")
+        field.typeText("\n")
         take("pen")
-        XCTAssertTrue(note("Large text").waitForExistence(timeout: 60), "the typed note is on the page")
+        XCTAssertTrue(eventually { words(note(text)) == text }, "the whole typed note is on the page")
 
         // One block of two strokes, closed with Done; then a photo.
         stroke(from: CGVector(dx: 0.05, dy: 0.25), to: CGVector(dx: 0.30, dy: 0.25), makes: 1, "the first stroke")
