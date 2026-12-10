@@ -125,11 +125,29 @@ walks, including a deliberately lost clip at Stop, and reads the saved
 files. The video checklist now puts the checks that need recording
 before Stop, and the Mac guide names `stage-3`.
 
+The [first phone run of the video changes][video-mac] passed the list,
+whole session, clip and clip recovery walks on both Macs. I looked at
+the screenshots from both. They show the complete “No sound” label,
+the words “Video without sound” on the plain page, and the recovered
+clip after the app was closed.
+
+The lost-clip walk correctly left the stopped notebook open with its
+notice on both Macs. The test failed because the simulator could still
+find the sessions list behind the notebook. The screenshots show the
+notice before Close and the list after Close. The test now checks the
+visible notice and checks that Close returns to the list. A separate
+read of the saved files confirmed both creation dates and checksums on
+all seven movies on each Mac. The recovered video on Intel lasts 2.115
+seconds, matching the page. Its header only describes the first 1.007
+seconds. A hosted repeat checks the video files after the walks pass.
+
 The old review claim that no Mac had read a saved clip is out of date.
 Earlier runs on both Macs read the media and exposed the late movie date.
 The stand-in stamps the time and place when Video is tapped. The questions
 about stamping the real camera's first frame and switching location off
 between the tap and that frame belong with the real camera work.
+
+[video-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48509188314
 
 [pad-followup-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48502246939
 
