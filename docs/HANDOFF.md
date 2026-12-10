@@ -7,8 +7,8 @@ then `docs/reviews/2026-12-08/README.md`, then the design in
 
 ## Takeover status, 10 December 2026
 
-The handoff work is complete on `stage-3`. The full Mac workflow at `fca30de`
-passed all eight iPhone and five iPad walks on Apple silicon and Intel.
+The handoff work is on `stage-3`. The full Mac workflow at `fca30de` passed
+all eight iPhone and five iPad walks on Apple silicon and Intel.
 The required checks of the saved session folders, photos, movies and
 handwriting passed. The workflow also built the app for a device without
 signing it. All 368 Core tests passed on Linux, and the checker passed the
@@ -21,6 +21,14 @@ page. The phone shows saved handwriting in both layouts, the recovered clip,
 and the lost-clip notice that remains readable after Stop. The Intel iPad
 runner lost its connection on the first attempt and passed on a retry of
 the same commit. [Full Mac checks][full-mac]
+
+The focused follow-up passed the iPad typing test on Apple silicon, but its
+screenshot showed part of the active draft behind the header. The complete
+note was saved. The iPad recorder header now uses one line while typing at
+the largest size in the margin layout. The test checks the actual text
+line against the bottom of the strip, using the raw UIKit position because
+the test tool's field frame can be clipped. [Follow-up with the clipped
+draft][focused-mac] · [Latest Mac checks][current-mac]
 
 The device checks below still need the owner's trial. The simulator evidence
 leaves a few iPad cases open, including resizing a narrow split window while
@@ -212,6 +220,10 @@ same three strokes on both Macs, and both saved an opaque picture with a
 white background. [Full Mac checks][full-mac]
 
 [full-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48525875829
+
+[focused-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48543698093
+
+[current-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/workflows/mac.yml?query=branch%3Astage-3
 
 [stage-2-plan]: superpowers/plans/2026-12-08-stage-2-video-clips.md#execution-record
 
