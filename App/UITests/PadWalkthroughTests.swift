@@ -1113,6 +1113,10 @@ final class PadWalkthroughTests: Walk {
         }
         field.typeText(text)
         XCTAssertTrue(eventually { typedSoFar == text }, "the whole note is in the field before Return: \"\(typedSoFar)\"")
+        XCTAssertTrue(eventually {
+            let place = frame(of: field)
+            return !place.isEmpty && place.minY >= pageInView().minY - 1 && place.maxY <= keyboardTop + 1
+        }, "the draft is visible below the header and above the keyboard")
         shot("pad3-largest-text-typing")
         field.typeText("\n")
         take("pen")
@@ -1144,5 +1148,34 @@ final class PadWalkthroughTests: Walk {
 
         stopSession()
         XCTAssertFalse(anything(saying: "Not finished").exists, "no session in the list is left unfinished")
+    }
+
+    /// The first drawing reached disk after Stop, before its picture or page row was written.
+    func testPad4RecoversTheFirstDrawing() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        app.launchArguments = ["-uiTesting", "-uiTestingSeedOrphanInk"]
+        launch()
+
+        let notice = element("launch-notice")
+        guard notice.waitForExistence(timeout: 60) else {
+            XCTFail("the list did not report the recovered handwriting")
+            return
+        }
+        XCTAssertTrue(words(notice).contains("was brought back in line with what was saved"))
+        shot("pad4-first-drawing-recovered")
+        press(button("dismiss-launch-notice"), "dismiss-launch-notice")
+
+        let row = app.buttons.matching(identifier: "session-row")
+            .matching(NSPredicate(format: "label CONTAINS %@", "Handwriting saved before its page")).firstMatch
+        guard press(row, "the recovered session") else { return }
+        XCTAssertTrue(button("close").waitForExistence(timeout: 90), "a recovered block leaves the stopped session complete")
+        XCTAssertTrue(anInkRowIsInView(), "the first drawing is on the page")
+        XCTAssertEqual(inkRows.count, 1, "the recovered block is on the page once")
+        shot("pad4-first-drawing-page")
+        if tapTheLowestInkRow() {
+            XCTAssertTrue(eventually(within: 40) { strokeCount == 3 }, "the rebuilt block still has all three original strokes")
+            press(button("ink-done"), "ink-done")
+        }
+        leaveForTheList()
     }
 }

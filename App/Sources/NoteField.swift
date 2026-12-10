@@ -29,6 +29,7 @@ struct NoteField: UIViewRepresentable {
         view.accessibilityIdentifier = "note-field"
         view.accessibilityLabel = "Note"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.watchKeyboard()
         if focus.handOver {
             focus.handOver = false
             Self.giveKeyboard(to: view)
@@ -107,6 +108,7 @@ struct NoteField: UIViewRepresentable {
             publishingEdit = false
             // Pasting several paragraphs leaves only the last one in the draft.
             syncDraft(in: textView)
+            (textView as? NoteTextView)?.revealDraftSoon()
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -121,10 +123,73 @@ struct NoteField: UIViewRepresentable {
     }
 }
 
-/// The text view notes are typed into. It differs from a plain one only in the simulator, where
-/// it says when it is put on the screen and taken off it, and what asked it to give the keyboard
-/// up: a walkthrough that finds the keyboard gone can then say why it went.
+/// The text view notes are typed into. On an iPad it keeps a clipped draft in view while typing.
+/// The simulator also records when it appears, disappears or gives the keyboard up.
 final class NoteTextView: UITextView {
+    private var revealTask: Task<Void, Never>?
+
+    func watchKeyboard() {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardAppeared(_:)),
+                                               name: UIResponder.keyboardDidShowNotification, object: nil)
+    }
+
+    @objc private func keyboardAppeared(_ notification: Notification) {
+        revealDraftSoon()
+    }
+
+    /// Give the keyboard and the field's new height a moment to lay out. Several quick edits
+    /// share one check so the page is moved only if the draft actually falls out of view.
+    func revealDraftSoon() {
+        guard UIDevice.current.userInterfaceIdiom == .pad, isFirstResponder,
+              revealTask == nil, hasText else { return }
+        revealTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard let self else { return }
+            self.revealTask = nil
+            self.revealDraft()
+        }
+    }
+
+    private func revealDraft() {
+        guard isFirstResponder, hasText, window?.windowScene?.activationState == .foregroundActive else { return }
+        // The field itself is a scroll view. The first one outside it is the notebook page.
+        var ancestor = superview
+        while let view = ancestor, !(view is UIScrollView) {
+            ancestor = view.superview
+        }
+        guard let page = ancestor as? UIScrollView,
+              !page.isTracking, !page.isDragging, !page.isDecelerating else { return }
+        page.layoutIfNeeded()
+        let insets = page.adjustedContentInset
+        let visible = page.bounds.inset(by: insets)
+        guard !visible.isEmpty else { return }
+
+        var target = convert(bounds, to: page)
+        if target.height > visible.height {
+            // A long draft can be taller than the page when the keyboard is up. Keep the line
+            // being typed in view, without moving the cursor or replacing UIKit's text.
+            guard let selection = selectedTextRange else { return }
+            target = convert(caretRect(for: selection.end), to: page)
+        }
+        guard !target.isEmpty else { return }
+        let move: CGFloat
+        if target.minY < visible.minY || target.height > visible.height {
+            move = target.minY - visible.minY
+        } else if target.maxY > visible.maxY {
+            move = target.maxY - visible.maxY
+        } else {
+            return
+        }
+        let offset = page.contentOffset
+        let firstY = -insets.top
+        let lastY = max(firstY, page.contentSize.height - page.bounds.height + insets.bottom)
+        let y = min(lastY, max(firstY, offset.y + move))
+        if abs(y - offset.y) > 0.5 {
+            page.setContentOffset(CGPoint(x: offset.x, y: y), animated: false)
+        }
+    }
+
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         Trace.note("note field: \(newWindow == nil ? "taken off the screen" : "put on the screen")")
