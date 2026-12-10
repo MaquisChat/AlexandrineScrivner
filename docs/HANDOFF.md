@@ -7,6 +7,32 @@ then `docs/reviews/2026-12-08/README.md`, then the design in
 
 ## Takeover status, 10 December 2026
 
+The handoff work is complete on `stage-3`. The full Mac workflow at `fca30de`
+passed all eight iPhone and five iPad walks on Apple silicon and Intel.
+The required checks of the saved session folders, photos, movies and
+handwriting passed. The workflow also built the app for a device without
+signing it. All 368 Core tests passed on Linux, and the checker passed the
+worked example with media tags enabled. [Full Mac checks][full-mac]
+
+I reviewed the iPhone and iPad screenshots from both kinds of Mac. They show
+the complete large-text note in dark appearance, the open block with five
+strokes after returning from Home, and an unlisted drawing restored to the
+page. The phone shows saved handwriting in both layouts, the recovered clip,
+and the lost-clip notice that remains readable after Stop. The Intel iPad
+runner lost its connection on the first attempt and passed on a retry of
+the same commit. [Full Mac checks][full-mac]
+
+The device checks below still need the owner's trial. The simulator evidence
+leaves a few iPad cases open, including resizing a narrow split window while
+writing and overlapping PencilKit callbacks near the height limit.
+[Independent iPad review][pad-independent-review]
+
+The [stage 2 plan][stage-2-plan] and [stage 3 plan][stage-3-plan] record the
+results. The judgment calls, handwriting decision, device checklist and
+README reflect the current app.
+
+### Work and verification leading to the full run
+
 The [Mac run before the checker change][latest-mac] finished at `9105d36`. Its logs and
 screenshots were read through the Personal GitHub connection.
 
@@ -181,9 +207,15 @@ numbers reserved.
 
 If a first drawing reached disk before its picture or row, reopening
 recovers the block at the first stroke's time. The recovered strokes
-keep their times and have no place on the audio. Linux passed 368 Core
-tests. The next Mac run checks all walks, including the recovered first
-drawing, and compiles the app for a device without signing it.
+keep their times and have no place on the audio. The full run recovered the
+same three strokes on both Macs, and both saved an opaque picture with a
+white background. [Full Mac checks][full-mac]
+
+[full-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48525875829
+
+[stage-2-plan]: superpowers/plans/2026-12-08-stage-2-video-clips.md#execution-record
+
+[stage-3-plan]: superpowers/plans/2026-12-08-stage-3-ipad-and-handwriting.md#execution-record
 
 [pad-independent-review]: reviews/2026-12-08/README.md#independent-review-of-the-ipad-page-repairs-10-december-2026
 
@@ -238,14 +270,14 @@ drawing, and compiles the app for a device without signing it.
 | Part | Where | State |
 |---|---|---|
 | Design | `docs/superpowers/specs/` | Done |
-| Plans, one per stage | `docs/superpowers/plans/` | Stages 2 and 3 lack their execution records |
-| Decisions | `docs/adr/`, `docs/judgment-calls-*.md` | Kept up to 8 December |
+| Plans, one per stage | `docs/superpowers/plans/` | Stages 2 and 3 include their execution records |
+| Decisions | `docs/adr/`, `docs/judgment-calls-*.md` | Updated through the 10 December review |
 | Session folder format, with a worked example | `format/` | Done |
 | Logic with no screen or hardware (Swift package) | `Core/` | 368 tests pass on Linux |
 | Session checker | `Core/` (`scrivner-check`), `tools/mac-check-session.sh` | Done |
 | The app (SwiftUI, UIKit, PencilKit; project made by XcodeGen) | `App/` | Every screen exists; see below |
 | Stage 0 test app | `spike/` | Written and compiled; never run on a device |
-| Owner's guides | `docs/guides/` | Need the corrections listed in the review |
+| Owner's guides | `docs/guides/` | Mac setup points to `stage-3`. The stage 2 and 3 device checklists were corrected and still need the owner's trials. |
 
 **The microphone, the camera and location in the app are stand-ins.** The app
 writes a silent recording, a drawn picture and a drawn clip, and stores no
@@ -283,9 +315,9 @@ Using the hosted Mac:
   such line, everything runs.
 - A new push to a branch cancels that branch's run in progress. Wait for a run
   before pushing again.
-- Only the Intel Mac (`macos-15-intel`) reliably gets a machine; the other kind
-  usually waits and is cancelled. That is not a failure of the code. The Intel
-  Mac is slow: a walk takes five to ten minutes.
+- The workflow asks for Intel (`macos-15-intel`) and Apple silicon
+  (`macos-latest`). Runner availability and walk times vary. A runner that
+  loses its connection can be retried at the same commit.
 - Downloads of saved files from a run may be blocked. Everything needed is
   printed into the job's log, including small screenshots.
   `tools/dev/mac-round.sh FULL_SHA` waits for a run and saves the logs;
@@ -302,6 +334,8 @@ Using the hosted Mac:
   the script prints it into the log when a walk fails.
 
 ## An earlier full Mac run (commit dd748a4)
+
+These were the results before the fixes recorded above.
 
 - **iPad suite:** `testPad0AStrokeDoesNotMoveThePage`, `testPad1WritingByHand`
   and `testPad2ClosedWhileWriting` passed (349 s, 573 s, 274 s). That is the
@@ -321,8 +355,8 @@ Using the hosted Mac:
 
 ## The work, in order
 
-Each item is done when the hosted Mac passes it and you have looked at the
-screenshots.
+This is the original takeover list. The results above and the linked plans
+record how each item was resolved and which checks still need a device.
 
 1. **Get a verdict on the phone suite** and make `test7InkOnThePhone` pass.
 2. **`testPad3LargestTextInTheDark`:** find the cause and correct it.
