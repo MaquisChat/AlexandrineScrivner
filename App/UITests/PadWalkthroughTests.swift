@@ -59,15 +59,38 @@ final class PadWalkthroughTests: Walk {
         found.exists ? found.frame : .zero
     }
 
+    /// Where the page can be seen between the header and the tools.
+    private func pageInView() -> CGRect {
+        let screen = app.frame
+        var top = max(screen.minY, frame("location-state").maxY)
+        let dismiss = frame("dismiss-notice")
+        if !dismiss.isEmpty {
+            let notices = app.staticTexts.matching(identifier: "notice").allElementsBoundByIndex
+            let lastLine = notices.reduce(dismiss.maxY) { bottom, notice in max(bottom, frame(of: notice).maxY) }
+            // The notice still covers the page for six points below its words and button.
+            top = max(top, lastLine + 6)
+        }
+        let tools = frame(of: button("tool-pen"))
+        // The capsule covers the page for six points above the buttons inside it.
+        let bottom = tools.isEmpty ? screen.maxY : min(screen.maxY, tools.minY - 6)
+        return CGRect(x: screen.minX, y: top, width: screen.width, height: max(0, bottom - top))
+    }
+
     /// The handwriting block lowest on the screen, which is the newest of those in view; with
     /// `thatCanBeTapped`, the lowest whose middle is on screen and not under anything.
     private func lowestInkRow(thatCanBeTapped: Bool = false) -> (row: XCUIElement, frame: CGRect)? {
-        var lowest: (row: XCUIElement, frame: CGRect)?
         let rows = inkRows
-        for index in 0..<min(rows.count, 8) {
+        let count = min(rows.count, 8)
+        guard count > 0 else { return nil }
+        let page = pageInView()
+        var lowest: (row: XCUIElement, frame: CGRect)?
+        for index in 0..<count {
             let row = rows.element(boundBy: index)
-            guard row.exists, !thatCanBeTapped || row.isHittable else { continue }
-            let place = row.frame
+            let place = frame(of: row)
+            guard !page.intersection(place).isEmpty else { continue }
+            if thatCanBeTapped {
+                guard page.contains(CGPoint(x: place.midX, y: place.midY)), row.isHittable else { continue }
+            }
             if let found = lowest, found.frame.minY >= place.minY { continue }
             lowest = (row, place)
         }
@@ -278,32 +301,41 @@ final class PadWalkthroughTests: Walk {
 
     /// Moves the page under a finger: down, which brings rows further up the page into view, or
     /// (with a distance below zero) back up. The finger is put on a row, never on the writing
-    /// area, where it would draw, and stays between the header and the foot of the tools. False
+    /// area, where it would draw, and stays between the header and the tools. False
     /// if nothing on the page could be dragged; whoever asked says what could then not be done.
     @discardableResult
     private func moveThePage(by distance: CGFloat) -> Bool {
-        let foot = frame(of: button("tool-pen")).maxY
-        let head = frame("location-state").maxY
+        let page = pageInView()
         for identifier in ["photo-row", "clip-row", "note", "marker", "ink-row"] {
             let rows = app.descendants(matching: .any).matching(identifier: identifier)
             for index in (0..<min(rows.count, 6)).reversed() {
                 let row = rows.element(boundBy: index)
-                guard row.exists, row.isHittable else { continue }
-                let middle = row.frame.midY
-                let far: CGFloat
-                if distance > 0 {
-                    far = foot > 0 ? min(distance, foot - middle - 4) : distance
-                } else {
-                    far = -min(-distance, middle - head - 4)
-                }
-                guard abs(far) >= 40 else { continue }
-                let from = row.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-                from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far)))
-                return true
+                if dragThePage(from: row, in: page, by: distance) { return true }
             }
         }
         describeScreen("nothing-to-drag")
         return false
+    }
+
+    /// Starts the drag near the middle of the row, or in the part still in view if it is clipped.
+    private func dragThePage(from row: XCUIElement, in page: CGRect, by distance: CGFloat) -> Bool {
+        let place = frame(of: row)
+        let visible = page.intersection(place)
+        guard !visible.isEmpty else { return false }
+        // Stay just inside the visible part, even when only a thin strip of the row shows.
+        let grip = visible.insetBy(dx: min(1, visible.width / 4), dy: min(1, visible.height / 4))
+        let touch = CGPoint(
+            x: min(max(place.minX + 0.3 * place.width, grip.minX), grip.maxX),
+            y: min(max(place.midY, grip.minY), grip.maxY)
+        )
+        let far = distance > 0
+            ? min(distance, page.maxY - touch.y - 4)
+            : max(distance, page.minY - touch.y + 4)
+        guard abs(far) >= 40 else { return false }
+        let offset = CGVector(dx: (touch.x - place.minX) / place.width, dy: (touch.y - place.minY) / place.height)
+        let from = row.coordinate(withNormalizedOffset: offset)
+        from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: far)))
+        return true
     }
 
     /// After the page was pulled down for a look further up it: moves it back until the foot of
@@ -323,10 +355,10 @@ final class PadWalkthroughTests: Walk {
     /// Waits for a handwriting block to be in view. If none is, the page is pulled down to look
     /// for one further up.
     private func anInkRowIsInView(within seconds: TimeInterval = 8) -> Bool {
-        if eventually(within: seconds, { inkRows.count > 0 }) { return true }
+        if eventually(within: seconds, { lowestInkRow() != nil }) { return true }
         for _ in 0..<2 {
             guard moveThePage(by: 170) else { return false }
-            if eventually(within: 6, { inkRows.count > 0 }) { return true }
+            if eventually(within: 6, { lowestInkRow() != nil }) { return true }
         }
         return false
     }
@@ -462,7 +494,9 @@ final class PadWalkthroughTests: Walk {
         XCTAssertFalse(element("note-field").exists, "the note field makes way for it")
         // The keyboard goes away and the page comes to rest.
         Thread.sleep(forTimeInterval: 4)
-        XCTAssertTrue(area.isHittable, "the writing area is on screen")
+        let page = pageInView()
+        let areaBefore = frame(of: area)
+        XCTAssertTrue(!areaBefore.isEmpty && page.contains(areaBefore), "the whole writing area is on screen")
         XCTAssertTrue(areaSays.hasPrefix("0 strokes"), "it begins empty: \(areaSays)")
         // Asked of where the line is, not of whether it can be touched: on a Mac a line that has
         // been scrolled off the top of the screen was still said to be touchable.
@@ -471,9 +505,9 @@ final class PadWalkthroughTests: Walk {
         XCTAssertTrue(!first.exists || first.frame.maxY <= pageTop + 1,
                       "the page is longer than the screen: its first line is at \(first.exists ? first.frame : .zero), and the page begins at \(pageTop)")
         let last = note("Line 12")
-        XCTAssertTrue(last.exists && last.isHittable, "the last note is just above the writing area")
-        let before = last.exists ? last.frame : .zero
-        let areaBefore = area.frame
+        let before = frame(of: last)
+        XCTAssertTrue(!page.intersection(before).isEmpty && before.maxY <= areaBefore.minY + 1,
+                      "the last note is on screen above the writing area")
         shot("pad-writing-area")
 
         // Three strokes, two seconds apart: two quick, one slow. After each, the page is where it was.
@@ -503,9 +537,7 @@ final class PadWalkthroughTests: Walk {
 
         // A finger anywhere else still moves the page.
         let middle = note("Line 11")
-        if middle.exists && middle.isHittable {
-            let from = middle.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
-            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: 150)))
+        if dragThePage(from: middle, in: pageInView(), by: 150) {
             // Read from the writing area as well: a line of the page that has gone out of view
             // may no longer be there to be asked.
             XCTAssertTrue(eventually(within: 15) {
@@ -697,8 +729,8 @@ final class PadWalkthroughTests: Walk {
                                    "a stroke made clear of the camera tile, which begins a third block")
         let heldBeforeTheDrag = strokeCount
         let tile = element("camera-tile")
-        if tile.exists {
-            let tileBefore = tile.frame
+        let tileBefore = frame(of: tile)
+        if !tileBefore.isEmpty && pageInView().contains(CGPoint(x: tileBefore.midX, y: tileBefore.midY)) {
             let grip = tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             grip.press(forDuration: 0.4, thenDragTo: grip.withOffset(CGVector(dx: -80, dy: 60)))
             XCTAssertTrue(eventually(within: 15) { frame("camera-tile") != .zero && frame("camera-tile") != tileBefore },
@@ -1035,7 +1067,7 @@ final class PadWalkthroughTests: Walk {
     /// white is for a person to see: the script prints it.) Launched without a reset.
     func testPad3LargestTextInTheDark() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        app.launchArguments = ["-uiTesting", "-uiTestingDark", "-uiTestingPad3Typing",
+        app.launchArguments = ["-uiTesting", "-uiTestingDark",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         launch()
         shot("pad3-largest-text-list")
