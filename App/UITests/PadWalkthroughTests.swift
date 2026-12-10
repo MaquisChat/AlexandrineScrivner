@@ -691,6 +691,17 @@ final class PadWalkthroughTests: Walk {
         XCTAssertEqual(inkRows.count, 0, "what is written across a pause is one block, in the writing area, and not yet a row of the page")
         shot("pad1-across-a-pause")
 
+        // Leave and come back without closing the app or turning the iPad. The block stays open.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(eventually(within: 20) {
+            let state = app.state
+            return state == .runningBackground || state == .runningBackgroundSuspended
+        }, "the app goes behind before it is brought back")
+        app.activate()
+        XCTAssertTrue(eventually(within: 40) { strokeCount == 5 }, "all five strokes are still in the writing area after coming back")
+        XCTAssertEqual(inkRows.count, 0, "leaving the app did not put the open block on the page")
+        shot("pad1-after-returning")
+
         // 6. A photo closes the block: the handwriting is on the page, and the photo after it.
         press(button("photo"), "photo")
         let photo = element("photo-row")
@@ -897,8 +908,19 @@ final class PadWalkthroughTests: Walk {
                           "the writing area holds the strokes of the block that was tapped: \"\(areaSays)\"")
             let had = strokeCount ?? 0
             shot("pad1-upright-changing-a-block")
+            let rowBefore = frame(of: changing)
+            let areaBefore = frame("writing-area")
+            XCTAssertFalse(rowBefore.isEmpty, "the row being changed has a frame before the stroke")
             if let added = stroke(from: CGVector(dx: 0.55, dy: 0.30), to: CGVector(dx: 0.80, dy: 0.30), makes: had + 1,
                                   "a stroke added to a block that was already on the page") {
+                XCTAssertTrue(eventually(within: 40) { matchedCount == had + 1 },
+                              "the changed block has been written and read back")
+                // The walk may scroll to find room before drawing. Account for that move only.
+                let rowAtTheStroke = rowBefore.offsetBy(dx: added.areaWas.minX - areaBefore.minX,
+                                                       dy: added.areaWas.minY - areaBefore.minY)
+                XCTAssertEqual(frame(of: changing), rowAtTheStroke, "saving the change does not move or resize its row")
+                XCTAssertEqual(frame("writing-area").origin, added.areaWas.origin,
+                               "saving the change does not move the writing area")
                 record("pad1-stroke-added-upright", "With the iPad upright, a stroke was added to a block that then held \(strokes(had)). It was drawn from \(Int(added.from.x)), \(Int(added.from.y)) to \(Int(added.to.x)), \(Int(added.to.y)), in points from the top-left corner of the writing area as it stood on screen. The newest stroke of that block in session.json should have its box there.")
             }
             press(button("ink-done"), "ink-done")
