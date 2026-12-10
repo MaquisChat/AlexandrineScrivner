@@ -130,11 +130,11 @@ final class NoteTextView: UITextView {
 
     func watchKeyboard() {
         guard UIDevice.current.userInterfaceIdiom == .pad else { return }
-        NotificationCenter.default.addObserver(self, selector: #selector(keyboardAppeared(_:)),
-                                               name: UIResponder.keyboardDidShowNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)),
+                                               name: UIResponder.keyboardDidChangeFrameNotification, object: nil)
     }
 
-    @objc private func keyboardAppeared(_ notification: Notification) {
+    @objc private func keyboardMoved(_ notification: Notification) {
         revealDraftSoon()
     }
 
@@ -189,6 +189,21 @@ final class NoteTextView: UITextView {
             page.setContentOffset(CGPoint(x: offset.x, y: y), animated: false)
         }
     }
+
+    #if targetEnvironment(simulator)
+    /// The accessibility frame of the field can already be clipped. In a walkthrough, report
+    /// the uncut line bounds so the test can check where the text is drawn on the screen.
+    override var accessibilityLabel: String? {
+        get {
+            guard ProcessInfo.processInfo.arguments.contains("-uiTestingDraftBounds"),
+                  isFirstResponder, hasText, window != nil else { return super.accessibilityLabel }
+            let line = caretRect(for: beginningOfDocument).union(caretRect(for: endOfDocument))
+            let screenLine = UIAccessibility.convertToScreenCoordinates(line, in: self)
+            return "Note|\(screenLine.minY)|\(screenLine.maxY)"
+        }
+        set { super.accessibilityLabel = newValue }
+    }
+    #endif
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)

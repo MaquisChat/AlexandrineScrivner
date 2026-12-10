@@ -13,6 +13,7 @@ struct MarginLayout: View {
     let wide: Bool
     /// The handwriting being written, and the tool in hand (always the keyboard on an iPhone).
     @ObservedObject private var ink: InkModel
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     init(session: SessionModel, focus: WritingFocus, actions: SessionActions, wide: Bool = false) {
         _session = ObservedObject(wrappedValue: session)
@@ -40,13 +41,21 @@ struct MarginLayout: View {
 
     // MARK: - The recorder bar
 
+    /// Leave room for a full line of the largest text between the header and the keyboard.
+    private var compactRecorder: Bool {
+        ink.offersHandwriting && focus.isWriting && typeSize == .accessibility5
+    }
+
     private var recorderBar: some View {
-        HStack(spacing: 12) {
+        let summary = compactRecorder
+            ? AnyLayout(HStackLayout(spacing: 8))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 3))
+        return HStack(spacing: 12) {
             Circle()
                 .fill(session.isRecording ? Theme.recording : Theme.outline)
                 .frame(width: 12, height: 12)
                 .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
+            summary {
                 // While a clip records this also says whether the clip has sound.
                 Text(session.stateLine)
                     .font(Theme.ui(12, .semibold))
@@ -82,7 +91,7 @@ struct MarginLayout: View {
             .accessibilityLabel(session.isRecording ? "Pause recording" : "Resume recording")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.vertical, compactRecorder ? 6 : 12)
         .overlay(alignment: .bottom) { Rectangle().fill(Theme.rule).frame(height: 1) }
     }
 

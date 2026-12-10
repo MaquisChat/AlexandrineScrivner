@@ -1091,7 +1091,7 @@ final class PadWalkthroughTests: Walk {
     /// white is for a person to see: the script prints it.) Launched without a reset.
     func testPad3LargestTextInTheDark() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        app.launchArguments = ["-uiTesting", "-uiTestingDark",
+        app.launchArguments = ["-uiTesting", "-uiTestingDark", "-uiTestingDraftBounds",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         launch()
         shot("pad3-largest-text-list")
@@ -1114,9 +1114,12 @@ final class PadWalkthroughTests: Walk {
         field.typeText(text)
         XCTAssertTrue(eventually { typedSoFar == text }, "the whole note is in the field before Return: \"\(typedSoFar)\"")
         XCTAssertTrue(eventually {
-            let place = frame(of: field)
-            return !place.isEmpty && place.minY >= pageInView().minY - 1 && place.maxY <= keyboardTop + 1
-        }, "the draft is visible below the header and above the keyboard")
+            let line = field.label.split(separator: "|")
+            guard line.count == 3, let top = Double(line[1]), let bottom = Double(line[2]) else { return false }
+            // Stop and the title fill the strip's height. The location label can be shorter.
+            let header = max(frame("session-title").maxY, frame("stop").maxY)
+            return header > 0 && top >= Double(header) - 1 && bottom <= Double(keyboardTop) + 1
+        }, "the full draft line is visible below the header and above the keyboard: \(field.label)")
         shot("pad3-largest-text-typing")
         field.typeText("\n")
         take("pen")
