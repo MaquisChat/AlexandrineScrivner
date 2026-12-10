@@ -200,11 +200,10 @@ struct SessionView: View {
             },
             choose: { tool in
                 guard tool != session.ink.tool else { return }
-                // The keyboard goes down for a tool that writes, and comes up for typing.
-                if tool.draws {
-                    dismissKeyboard()
-                }
+                // When the canvas replaces the note field, UIKit takes its keyboard down.
+                Trace.note("tool: choosing \(tool.rawValue)")
                 session.choose(tool)
+                Trace.note("tool: chose \(tool.rawValue)")
                 if !tool.draws {
                     focus.ask()
                 }

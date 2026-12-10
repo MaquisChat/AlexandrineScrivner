@@ -488,9 +488,12 @@ final class PadWalkthroughTests: Walk {
         shot("pad-typed")
 
         // The pen: the writing area takes the note field's place, and all of it is in view.
-        press(button("tool-pen"), "tool-pen")
+        take("pen")
         let area = element("writing-area")
-        XCTAssertTrue(area.waitForExistence(timeout: 60), "choosing the pen shows the writing area")
+        guard area.exists || area.waitForExistence(timeout: 60) else {
+            XCTFail("choosing the pen did not show the writing area")
+            return
+        }
         XCTAssertFalse(element("note-field").exists, "the note field makes way for it")
         // The keyboard goes away and the page comes to rest.
         Thread.sleep(forTimeInterval: 4)

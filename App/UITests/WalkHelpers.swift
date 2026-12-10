@@ -81,8 +81,27 @@ class Walk: XCTestCase {
 
     /// True when the whole screen is black, pixel for pixel: the cover must show nothing at all.
     func screenIsEntirelyBlack() -> Bool {
-        let fromTheMac = macPicture("check-black").flatMap { UIImage(contentsOfFile: $0.path)?.cgImage }
-        guard let picture = fromTheMac ?? XCUIScreen.main.screenshot().image.cgImage else { return false }
+        for attempt in 1...3 {
+            let saved = macPicture("check-black")
+            let image = saved.flatMap { UIImage(contentsOfFile: $0.path) } ?? XCUIScreen.main.screenshot().image
+            if let picture = image.cgImage, isBlack(picture) { return true }
+            if attempt < 3 {
+                // The system can still be fading out its window grip after the cover appears.
+                Thread.sleep(forTimeInterval: 1)
+            } else if let saved {
+                let name = saved.lastPathComponent.replacingOccurrences(of: "check-black", with: "cover-not-black")
+                try? FileManager.default.copyItem(at: saved, to: saved.deletingLastPathComponent().appendingPathComponent(name))
+            } else {
+                let attachment = XCTAttachment(image: image)
+                attachment.name = "cover-not-black"
+                attachment.lifetime = .keepAlways
+                add(attachment)
+            }
+        }
+        return false
+    }
+
+    private func isBlack(_ picture: CGImage) -> Bool {
         let width = 90, height = 195
         var pixels = [UInt8](repeating: 255, count: width * height * 4)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in

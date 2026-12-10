@@ -252,6 +252,7 @@ if [ "$SUITE" = "pad" ]; then
 fi
 
 # The walks, run once. `test` builds them first; `test-without-building` runs what is built.
+# Keep our screenshots and trace even if Xcode's optional simulator diagnostics would stall.
 run_walks() {
   xcodebuild "$1" \
     -project App/Scrivner.xcodeproj \
@@ -259,6 +260,7 @@ run_walks() {
     -destination "platform=iOS Simulator,id=$SIMULATOR" \
     ${only[@]+"${only[@]}"} \
     -parallel-testing-enabled NO \
+    -collect-test-diagnostics never \
     -test-timeouts-enabled YES \
     -default-test-execution-time-allowance "$allowance" \
     -maximum-test-execution-time-allowance "$allowance" \
