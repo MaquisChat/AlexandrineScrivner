@@ -1,9 +1,14 @@
 // scrivner-check: checks session folders made by the recorder.
 //
 // Everything that decides what is right or wrong lives in ScrivnerCore, where it is tested.
-// This file only reads the command line, runs ExifTool when asked to, and prints.
+// This file reads the command line, reads media facts when asked to, and prints.
 import Foundation
 import ScrivnerCore
+
+#if os(macOS)
+import AVFoundation
+import CoreMedia
+#endif
 
 #if os(macOS) || os(Linux)
 
@@ -31,10 +36,36 @@ enum MediaRead {
     case failed(String)
 }
 
-/// Runs ExifTool once over a session's media files and returns what each says about itself,
-/// keyed by the path it has in `session.json`.
-func readMedia(in folder: SessionFolder, paths: [String], exiftool: String) -> MediaRead {
-    let present = paths.filter { FileManager.default.fileExists(atPath: folder.url(forRelativePath: $0).path) }
+#if os(macOS)
+/// The movie header may describe only the first piece of a clip cut off while writing. Read
+/// through those pieces for the length. Keep using ExifTool for the tags the workbench reads.
+func readInterruptedClipLengths(in folder: SessionFolder, manifest: Manifest, facts: inout [String: MediaFacts]) async {
+    let root = folder.url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+    for case let .video(_, duration, reason, _, path, _, _) in manifest.items {
+        guard reason == .interruption, duration != nil, Manifest.isTidyRelativePath(path),
+              var file = facts[path], file.error == nil else { continue }
+        let url = folder.url(forRelativePath: path).standardizedFileURL.resolvingSymlinksInPath()
+        let components = url.pathComponents
+        guard components.count > root.count, components.starts(with: root),
+              (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+        let asset = AVURLAsset(url: url, options: [
+            AVURLAssetPreferPreciseDurationAndTimingKey: true,
+            AVURLAssetReferenceRestrictionsKey: AVAssetReferenceRestrictions.forbidAll.rawValue,
+        ])
+        guard let length = try? await asset.load(.duration) else { continue }
+        let seconds = CMTimeGetSeconds(length)
+        guard seconds.isFinite, seconds > 0, seconds < 1_000_000_000 else { continue }
+        file.durationMs = Int((seconds * 1000).rounded())
+        facts[path] = file
+    }
+}
+#endif
+
+/// Reads what each file says about itself, keyed by the path it has in `session.json`.
+func readMedia(in folder: SessionFolder, manifest: Manifest, exiftool: String) async -> MediaRead {
+    let present = MediaCheck.mediaPaths(in: manifest).filter {
+        FileManager.default.fileExists(atPath: folder.url(forRelativePath: $0).path)
+    }
     guard !present.isEmpty else { return .facts([:]) }
 
     let process = Process()
@@ -60,6 +91,9 @@ func readMedia(in folder: SessionFolder, paths: [String], exiftool: String) -> M
         for (source, value) in try ExifToolOutput.parse(text) {
             facts[source.hasPrefix("./") ? String(source.dropFirst(2)) : source] = value
         }
+        #if os(macOS)
+        await readInterruptedClipLengths(in: folder, manifest: manifest, facts: &facts)
+        #endif
         return .facts(facts)
     } catch let problem as ExifToolOutputError {
         return .failed(problem.message)
@@ -87,7 +121,7 @@ func report(_ name: String, _ findings: [CheckFinding], _ media: MediaStatus) {
 }
 
 @MainActor
-func check(_ session: SessionFolder) {
+func check(_ session: SessionFolder) async {
     let result = SessionCheck.folder(session)
     var findings = result.findings
     var media: MediaStatus = arguments.media ? .failed : .notAsked
@@ -96,7 +130,7 @@ func check(_ session: SessionFolder) {
             // Files of a session that was cut off may be half written; the one finding above says what to do.
             media = .skippedUnfinished
         } else if let exiftool {
-            switch readMedia(in: session, paths: MediaCheck.mediaPaths(in: manifest), exiftool: exiftool) {
+            switch await readMedia(in: session, manifest: manifest, exiftool: exiftool) {
             case .facts(let facts):
                 // A file that is missing or empty has already been reported; say nothing more about it.
                 let alreadyReported = Set(findings.filter {
@@ -129,16 +163,18 @@ for path in arguments.folders {
     }
     let folder = SessionFolder(url: url)
     if FileManager.default.fileExists(atPath: folder.sessionJSON.path) {
-        check(folder)
+        await check(folder)
         continue
     }
     // No session.json of its own: a folder of sessions, each checked, including any that has
     // lost its session.json. A folder with no sessions in it is checked as one, and says so.
     let inside = SessionCheck.sessionFolders(in: url)
     if inside.isEmpty {
-        check(folder)
+        await check(folder)
     } else {
-        inside.forEach(check)
+        for session in inside {
+            await check(session)
+        }
     }
 }
 

@@ -82,6 +82,8 @@ swift run --package-path Core scrivner-check --media --exiftool "$(tools/get-exi
 
 The last line is `SESSION CHECK OK` or `SESSION CHECK FAILED`. `tools/get-exiftool.sh` fetches ExifTool, the program that reads tags inside media files; it is the same build the workbench uses.
 
+On a Mac the checker reads through the saved pieces of an interrupted clip to measure its full length. On Linux it uses the length in the movie header, which can be shorter than the video the app recovered.
+
 ## Changing the format
 
 The example and the files in `valid/` are generated, not written by hand. After a deliberate change to the format, regenerate them, then the broken copies, and read the difference before committing:
