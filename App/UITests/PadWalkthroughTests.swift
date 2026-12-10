@@ -1035,7 +1035,7 @@ final class PadWalkthroughTests: Walk {
     /// white is for a person to see: the script prints it.) Launched without a reset.
     func testPad3LargestTextInTheDark() {
         XCUIDevice.shared.orientation = .landscapeLeft
-        app.launchArguments = ["-uiTesting", "-uiTestingDark",
+        app.launchArguments = ["-uiTesting", "-uiTestingDark", "-uiTestingPad3Typing",
                                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]
         launch()
         shot("pad3-largest-text-list")

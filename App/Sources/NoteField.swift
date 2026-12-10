@@ -41,6 +41,9 @@ struct NoteField: UIViewRepresentable {
         context.coordinator.parent = self
         // Never while the keyboard is part-way through composing a character.
         if view.text != text, view.markedTextRange == nil {
+            #if targetEnvironment(simulator)
+            context.coordinator.traceTyping("view updated from \((view.text ?? "").utf16.count) to \(text.utf16.count) units")
+            #endif
             view.text = text
         }
         if view.font != font {
@@ -77,23 +80,56 @@ struct NoteField: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteField
 
+        #if targetEnvironment(simulator)
+        // The dark-mode walk can trace counts and timings without writing to disk between keys.
+        private var typingTrace: [String]? = ProcessInfo.processInfo.arguments.contains("-uiTestingPad3Typing") ? [] : nil
+
+        func traceTyping(_ event: @autoclosure () -> String) {
+            guard let count = typingTrace?.count, count < 80 else { return }
+            let ms = Int(ProcessInfo.processInfo.systemUptime * 1_000)
+            typingTrace?.append("\(ms) ms: \(event())")
+        }
+
+        private func flushTypingTrace() {
+            guard let events = typingTrace, !events.isEmpty else { return }
+            Trace.note("note typing: begin (\(events.count) events)")
+            for (index, event) in events.enumerated() {
+                Trace.note("note typing: \(index + 1) \(event)")
+            }
+            Trace.note("note typing: end")
+            typingTrace?.removeAll(keepingCapacity: true)
+        }
+        #endif
+
         init(_ parent: NoteField) {
             self.parent = parent
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            #if targetEnvironment(simulator)
+            traceTyping("edit: \((textView.text ?? "").utf16.count) units, replace \(range.length) at \(range.location) with \(text.utf16.count), Return: \(text == "\n")")
+            #endif
             if text == "\n" {
                 // Emptied here and now, so a key pressed straight after Return starts the next
                 // note on a clean line rather than on top of the one just finished.
                 textView.text = ""
                 parent.onReturn()
+                #if targetEnvironment(simulator)
+                flushTypingTrace()
+                #endif
                 return false
             }
             return true
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            #if targetEnvironment(simulator)
+            traceTyping("edit applied: \((textView.text ?? "").utf16.count) units")
+            #endif
             parent.onChange(textView.text ?? "")
+            #if targetEnvironment(simulator)
+            traceTyping("model update returned")
+            #endif
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -104,6 +140,9 @@ struct NoteField: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) {
             parent.focus.isWriting = false
             Trace.note("note field: gave the keyboard up\(textView.window == nil ? " (it is off the screen)" : "")")
+            #if targetEnvironment(simulator)
+            flushTypingTrace()
+            #endif
         }
     }
 }
