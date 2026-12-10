@@ -78,6 +78,30 @@ after verification. The next Mac run checks all four iPad walks.
 The largest draft is partly clipped by the header in some screenshots
 while the keyboard is up. Check that in the full stage-3 review.
 
+The [position-check run][pad-position-mac] passed all four iPad walks
+and the required folder and media checks on Apple silicon. On Intel,
+handwriting recovery and the largest-text dark-mode walk passed. I
+looked at both sets of screenshots. In the dark-mode images the full
+“Large text.” draft is visible and the saved note sits beside handwriting
+and a photo.
+
+Intel hit two earlier problems. The first walk tapped the pen, then
+the test tool timed out while asking whether the writing area was
+there. It had not reached the position checks. The longer walk failed
+the black-screen check after the keyboard shortcut. Its failure image
+shows only the little system window grip at the corner of the black
+cover. Xcode then stalled after its extra simulator diagnostics timed
+out, and the job hit its four-hour limit. GitHub kept the screenshots
+and the log. The Intel folder checks did not run.
+
+The repeat focuses on those two walks. The pen now lets the note field
+give up its keyboard as the canvas takes its place. The black-screen
+check allows the system overlay to fade and keeps the actual image if
+it still fails. Xcode skips the extra diagnostic collection. The walks
+still keep their screenshots and their own trace.
+
+[pad-position-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48464854451
+
 [pad3-fix-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48460043754
 [Diagnostic Mac run][pad3-input-mac]
 
