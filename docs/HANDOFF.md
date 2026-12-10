@@ -141,11 +141,29 @@ all seven movies on each Mac. The recovered video on Intel lasts 2.115
 seconds, matching the page. Its header only describes the first 1.007
 seconds. A hosted repeat checks the video files after the walks pass.
 
+The [focused phone repeat][video-repeat-mac] passed clip recording,
+clip recovery and the lost-clip notice on both Macs. I reviewed the
+screenshots. The lost clip is off the page, its notice remains until
+the owner closes the notebook, and the session is finished in the
+list. The required checks of the session folders, photos and videos
+passed. The player has its own cover in the app. The system's picture
+of the player in the app switcher still needs a check on a device.
+
 The old review claim that no Mac had read a saved clip is out of date.
 Earlier runs on both Macs read the media and exposed the late movie date.
 The stand-in stamps the time and place when Video is tapped. The questions
 about stamping the real camera's first frame and switching location off
 between the tap and that frame belong with the real camera work.
+
+An independent reader challenged all eleven iPad page repairs. The
+[review record][pad-independent-review] says what the code and earlier
+screenshots show and what still needs evidence. The next iPad walk
+checks that five strokes stay in the same open block after Home and
+return, and that the row stays put while an upright edit reaches disk.
+
+[pad-independent-review]: reviews/2026-12-08/README.md#independent-review-of-the-ipad-page-repairs-10-december-2026
+
+[video-repeat-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48514985973
 
 [video-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48509188314
 

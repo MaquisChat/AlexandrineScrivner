@@ -113,3 +113,20 @@ writing area is already there.
 6. Tidying: old working copies, the leftover ci-probe branch.
 7. What needs the owner's Mac and devices: the first install, the device
    checklists, and the import into the workbench.
+
+## Independent review of the iPad page repairs, 10 December 2026
+
+A reader who had not written the repairs compared all eleven findings with
+what the app and the hosted walks do. The numbers follow
+`docs/reviews/2026-12-08/ipad-page-findings.json` in order.
+
+| Findings | Evidence and limits |
+|---|---|
+| 1 and 3. Leaving the app and the widths used for its picture | The width check only closes a block while the app is active. It checks the width again on return. The new Home and return check starts with five strokes in an open block and uses the existing photo to close it afterwards. |
+| 2, 6 and 11. Rebuilding the page when the window changes | Both window arrangements keep the chosen page in the same place. A change to the measured width closes the old block. The hosted walks turn the iPad and view both layouts. Actual resizing beside another app with a block open still needs a check. An independent reader also found that a text-size change delivered with a width change could reset the width measurement. That combination has no simulator result. |
+| 4. Growing the canvas and returning to its usual size | The canvas updates its content size when its bounds change or an older block is fitted to the page. The upright edit shows the block whole and accepts a new stroke. Growth near the far edge of an enlarged, fitted block still needs a check. |
+| 5. Scrolling alongside tall handwriting | The plain page leaves a strip at the right of the writing area. The existing walk shows scrolling from a note in the margin layout. It does not measure a drag up that right strip while a block fills the screen. |
+| 7. The rail beside the keyboard | The largest-text dark-mode screenshots show the top and bottom rail controls above the keyboard. |
+| 8. The words “Being changed below” on a small block | The label has its own width. It is readable in the upright editing screenshots. A very small block next to media at the largest text size still needs a check. |
+| 9. A row moves when the edit is saved | The app holds the earlier row frame while the block is open. The new upright edit check waits until the added stroke is written before measuring the row and the writing area again. |
+| 10. A full area is cleared while a new stroke is under way | The app waits for the tool to lift before closing a full block. The Core tests check the height limit. The timing of overlapping PencilKit callbacks with the owner's stylus still needs a device check. |
