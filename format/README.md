@@ -50,7 +50,7 @@ A marker is a line the app writes on the page itself. Its `type` is one of eight
 - `recording-started`, `paused`, `resumed`, `stopped`: what the owner did to the recording.
 - `interrupted`: recording stopped without the owner asking. `detail` gives the reason in words (a phone call, for example), or `crash-recovered` when the app was closed unexpectedly.
 - `location-off`, `location-on`: the owner switched location stamping. A session started with location off has `location-off` as its second line.
-- `clip-ended`: a video clip ended without the owner asking, written at the moment it ended. `detail` is `background` (the app left the screen), `lock` (the screen locked), `interruption`, or `not-saved` (the clip could not be kept and is not on the page). The clip's own item also carries the reason in `endedBy`. This marker says nothing about the audio, which carries on.
+- `clip-ended` marks when a video clip already on the page ended without the owner asking. `detail` is `background` when the app left the screen, `lock` when the screen locked, `interruption` when the camera stopped or failed, `not-saved` when a listed clip could not be kept, or `crash-recovered` when the app was closed unexpectedly while only a clip was running. A saved clip also carries the reason in `endedBy`. If the camera failed before the clip appeared on the page, the app shows a notice. When audio was cut off too, the page uses the `interrupted` marker. An explicit Stop uses the `stopped` marker.
 
 ## Handwriting
 

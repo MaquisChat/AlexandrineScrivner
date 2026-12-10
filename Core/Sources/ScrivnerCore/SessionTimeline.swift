@@ -226,9 +226,12 @@ public struct SessionTimeline: Sendable {
     /// `spanDurationMs` is how much of the open span's audio can be read. Nil means the length
     /// could not be read; the span is then taken to be as long as the last thing placed on it.
     /// `clipDurationsMs` gives, by its file path, the length of any cut-off clip whose file could be read.
+    /// `audioWasCutOff` can say whether audio was open before missing files were removed.
     /// Throws `nothingToRecover` unless `needsRecovery` is true, so a healthy recording is never closed by mistake.
-    public mutating func recoverAfterCrash(spanDurationMs: Int?, clipDurationsMs: [String: Int] = [:], at moment: Moment) throws {
+    public mutating func recoverAfterCrash(spanDurationMs: Int?, clipDurationsMs: [String: Int] = [:],
+                                           at moment: Moment, audioWasCutOff: Bool? = nil) throws {
         guard needsRecovery else { throw TimelineError.nothingToRecover }
+        let wasRecordingAudio = audioWasCutOff ?? manifest.spans.contains { $0.endedBy == nil }
         for index in manifest.spans.indices where manifest.spans[index].endedBy == nil {
             closeSpan(at: index, by: .crashRecovered, durationMs: spanDurationMs)
         }
@@ -241,13 +244,13 @@ public struct SessionTimeline: Sendable {
         openSpanHostStart = nil
         openClipHostStarts.removeAll()
         needsRecovery = false
-        addCrashMarker()
+        addCrashMarker(audioWasCutOff: wasRecordingAudio)
     }
 
     /// Notes on the page that the app was closed unexpectedly, stamped with the last moment the
-    /// session is known to have been alive (its last item, or the end of the audio that was kept),
-    /// not with the time it happened to be opened again.
-    public mutating func addCrashMarker() {
+    /// session is known to have been alive (its last item or the end of the audio or video that
+    /// was kept). When only a clip was cut off, the line says so without changing the recorder state.
+    public mutating func addCrashMarker(audioWasCutOff: Bool = true) {
         var lastKnown = manifest.createdAt
         var offset = manifest.utcOffset
         for item in manifest.items where item.placement.at > lastKnown {
@@ -272,7 +275,7 @@ public struct SessionTimeline: Sendable {
             }
         }
         let placement = Placement(id: ids.next(at: lastKnown), at: lastKnown, utcOffset: offset, spanId: nil, offsetMs: nil)
-        manifest.items.append(.marker(placement, type: .interrupted, detail: "crash-recovered"))
+        manifest.items.append(.marker(placement, type: audioWasCutOff ? .interrupted : .clipEnded, detail: "crash-recovered"))
     }
 
     /// Takes on a repaired copy of this session's manifest: the same session with things removed

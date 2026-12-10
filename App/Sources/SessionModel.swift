@@ -37,8 +37,11 @@ final class SessionModel: ObservableObject, Identifiable {
     @Published private(set) var clipSoundIsLive = false
     /// Whether the screen is being kept awake. Shown to the automatic walkthrough only.
     @Published private(set) var screenIsKeptAwake = false
-    /// Whether the clip being recorded has anything on disk yet. Shown to the automatic walkthrough only.
+    /// Whether the clip being recorded has a readable video sample. Shown to the walkthrough only.
     @Published private(set) var clipIsOnDisk = false
+    #if targetEnvironment(simulator)
+    private var checkingClipFile = false
+    #endif
     /// The clock time the handwriting block being written began, or empty until it has a stroke.
     @Published private(set) var inkTime = ""
     /// The block on the page that is open to be changed, if one is. Its row stays where it is.
@@ -61,9 +64,9 @@ final class SessionModel: ObservableObject, Identifiable {
     /// The camera, while a clip is being made, and what Core handed it.
     private var camera: StandInVideo?
     private var clipRequest: ClipRequest?
-    /// The one ending of a clip that is under way. Whatever asks for the clip to end while this
-    /// is set waits for it; the file is finished once, and the first reason stands.
-    private var clipEnding: Task<Void, Never>?
+    /// The one ending of a clip that is under way, including when the camera stopped on its own.
+    /// Stop and leaving the app wait for the same file, which is finished only once.
+    private var clipEnding: Task<Bool, Never>?
     /// When a clip last started or ended, on the device's running clock: a second tap within a
     /// second of that is taken to be the same tap.
     private var clipChangedAt: TimeInterval = -.infinity
@@ -174,8 +177,8 @@ final class SessionModel: ObservableObject, Identifiable {
 
     /// Ends the session and gives every file its checksum. The audio stops, and "Stopped" is
     /// written, at once; a clip that is recording is then finished off, and the session is
-    /// complete when its file is in.
-    func stop() async {
+    /// complete when its file is in. Returns true if the clip ending produced a failure notice.
+    func stop() async -> Bool {
         Trace.note("stop: asked (clip in hand: \(clipRequest != nil))")
         draft = ""
         // What was written by hand is in its files before the session is told to stop.
@@ -183,9 +186,10 @@ final class SessionModel: ObservableObject, Identifiable {
         controller.stop()
         Trace.note("stop: the recorder has stopped (finished: \(controller.isFinished))")
         publish()
-        await endClip(by: .stop)
+        let clipFailed = await beginEndingClip(by: .stop)?.value ?? false
         publish()
         Trace.note("stop: done (finished: \(controller.isFinished), notices: \(controller.notices.count))")
+        return clipFailed
     }
 
     // MARK: - Video clips
@@ -205,7 +209,7 @@ final class SessionModel: ObservableObject, Identifiable {
         let does = clipRequest != nil ? "ends the clip" : "starts a clip"
         Trace.note("video tap taken (\(Self.ms(sinceTap)) after the last tap, \(Self.ms(now - clipChangedAt)) after the last change): " + does)
         if clipRequest != nil {
-            Task { await endClip(by: .user) }
+            beginEndingClip(by: .user)
         } else {
             startClip()
         }
@@ -244,7 +248,9 @@ final class SessionModel: ObservableObject, Identifiable {
         guard let request = controller.prepareClip() else { return }
         let asked = ProcessInfo.processInfo.systemUptime
         let camera = StandInVideo(breaksItself: clipBreaksItself)
-        camera.onStopped = { [weak self] in self?.clipStoppedByItself() }
+        camera.onStopping = { [weak self] in
+            self?.beginEndingClip(by: .interruption, at: SystemClock().now(), cameraStopped: true)
+        }
         do {
             try camera.start(request, style: style)
         } catch {
@@ -263,44 +269,53 @@ final class SessionModel: ObservableObject, Identifiable {
         Trace.note("clip: started \(request.file) (the camera took \(Self.ms(ProcessInfo.processInfo.systemUptime - asked)) to start)")
     }
 
-    /// Ends the clip that is recording, if there is one: finishes its file, then tells Core. This
-    /// is the only path that does so. If an ending is already under way this waits for that one.
-    func endClip(by reason: ClipEnd, at ended: Moment? = nil) async {
+    /// Starts finishing the file once, then tells Core what was kept. If it is already being
+    /// finished, returns the same task. Its result says whether the clip failed.
+    @discardableResult
+    private func beginEndingClip(by reason: ClipEnd, at ended: Moment? = nil,
+                                 cameraStopped: Bool = false) -> Task<Bool, Never>? {
         if let clipEnding {
-            await clipEnding.value
-            return
+            return clipEnding
         }
-        guard let request = clipRequest, let camera else { return }
+        guard let request = clipRequest, let camera else { return nil }
+        let end = ended ?? SystemClock().now()
+        camera.stopTakingPictures()
         Trace.note("clip: ending \(request.file) (\(reason.rawValue))")
         let ending = Task {
+            let firstNewNotice: Int
             do {
                 let length = try await camera.finish()
-                controller.clipEnded(request, by: reason, fileLengthMs: length, at: ended)
-                let said = length.map { String($0) + " ms long" } ?? "length not known"
-                Trace.note("clip: ended " + request.file + ", " + said)
+                #if targetEnvironment(simulator)
+                let arguments = ProcessInfo.processInfo.arguments
+                if reason == .stop, arguments.contains("-uiTesting"), arguments.contains("-uiTestingLoseClipAtStop"),
+                   (try? FileManager.default.removeItem(at: request.url)) != nil {
+                    Trace.note("walk: removed the finished clip at Stop")
+                }
+                #endif
+                firstNewNotice = controller.notices.count
+                if cameraStopped {
+                    controller.clipFailed(request, fileLengthMs: length, at: end)
+                    Trace.note("clip: \(request.file) stopped by itself")
+                } else {
+                    controller.clipEnded(request, by: reason, fileLengthMs: length, at: end)
+                    let said = length.map { String($0) + " ms long" } ?? "length not known"
+                    Trace.note("clip: ended " + request.file + ", " + said)
+                }
             } catch {
-                controller.clipFailed(request)
+                firstNewNotice = controller.notices.count
+                controller.clipFailed(request, at: end)
                 Trace.note("clip: \(request.file) could not be finished (\(error))")
             }
+            let failed = controller.notices.dropFirst(firstNewNotice).contains(where: \.isClipFailure)
             self.camera = nil
             self.clipRequest = nil
             self.clipEnding = nil
             self.clipChanged()
             self.publish()
+            return failed
         }
         clipEnding = ending
-        await ending.value
-    }
-
-    /// The camera stopped without being asked. What it wrote has been finished off.
-    private func clipStoppedByItself() {
-        guard let request = clipRequest, clipEnding == nil else { return }
-        Trace.note("clip: \(request.file) stopped by itself")
-        controller.clipFailed(request)
-        camera = nil
-        clipRequest = nil
-        clipChanged()
-        publish()
+        return ending
     }
 
     /// The app has gone to the background. The moment is noted first, so the page says when the
@@ -310,12 +325,14 @@ final class SessionModel: ObservableObject, Identifiable {
         guard clipRequest != nil else { return }
         Trace.note("clip: the app left the front")
         let left = SystemClock().now()
-        // The clip holds nothing from after this moment, however long the file takes to finish.
-        camera?.stopTakingPictures()
-        let granted = UIApplication.shared.beginBackgroundTask(withName: "Finishing a video clip")
+        let time = ClipBackgroundTime()
+        guard let ending = beginEndingClip(by: .background, at: left) else {
+            time.end()
+            return
+        }
         Task {
-            await endClip(by: .background, at: left)
-            UIApplication.shared.endBackgroundTask(granted)
+            defer { time.end() }
+            _ = await ending.value
         }
     }
 
@@ -432,12 +449,25 @@ final class SessionModel: ObservableObject, Identifiable {
             clipCounter = Wording.length(milliseconds: controller.clipElapsedMilliseconds ?? 0)
         }
         #if targetEnvironment(simulator)
-        let onDisk = clipRequest.map { StandInVideo.holdsSomething($0.url) } ?? false
-        if onDisk != clipIsOnDisk {
-            clipIsOnDisk = onDisk
-        }
+        checkClipFile()
         #endif
     }
+
+    #if targetEnvironment(simulator)
+    private func checkClipFile() {
+        guard !clipIsOnDisk, !checkingClipFile, let request = clipRequest,
+              StandInVideo.holdsSomething(request.url) else { return }
+        checkingClipFile = true
+        Task { [weak self] in
+            let readable = await StandInVideo.hasSavedVideo(at: request.url)
+            guard let self else { return }
+            self.checkingClipFile = false
+            if self.clipRequest == request, readable {
+                self.clipIsOnDisk = true
+            }
+        }
+    }
+    #endif
 
     /// The handwriting model has told the session something, or written a block's files.
     private func inkChanged() {
@@ -492,43 +522,36 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 }
 
-extension SessionNotice {
-    /// True for the notices about a video clip that ended or broke without being asked.
-    var isAboutAClip: Bool {
-        switch self {
-        case .clipEnded, .clipNotSaved, .clipCutShort: return true
-        default: return false
+/// Extra time to finish a clip after leaving the screen. Give it back on expiry even if the
+/// writer is still busy, so the system can suspend the app and any saved pieces can be recovered.
+@MainActor
+private final class ClipBackgroundTime {
+    private var task = UIBackgroundTaskIdentifier.invalid
+
+    init() {
+        task = UIApplication.shared.beginBackgroundTask(withName: "Finishing a video clip") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
         }
     }
 
-    /// The sentence shown to the owner.
-    var text: String {
+    func end() {
+        guard task != .invalid else { return }
+        let granted = task
+        task = .invalid
+        UIApplication.shared.endBackgroundTask(granted)
+    }
+}
+
+extension SessionNotice {
+    var isClipFailure: Bool {
+        self == .clipNotSaved || self == .clipCutShort
+    }
+
+    /// True for the notices about a video clip that ended or broke without being asked.
+    var isAboutAClip: Bool {
         switch self {
-        case .couldNotSave(let reason): return "The session could not be saved just now: \(reason). It will be tried again."
-        case .couldNotRecord(let reason): return "Recording could not start: \(reason). It will start as soon as it can."
-        case .couldNotTakePhoto(let reason): return reason
-        case .filesMissing(let files):
-            return "\(files.count == 1 ? "One file" : "\(files.count) files") this session listed \(files.count == 1 ? "is" : "are") no longer in its folder and \(files.count == 1 ? "has" : "have") been taken off the page: \(files.joined(separator: ", "))."
-        case .filesNotListed(let files):
-            return "\(files.count == 1 ? "One file" : "\(files.count) files") in this session's folder \(files.count == 1 ? "is" : "are") not on its page (saved just before the app was closed): \(files.joined(separator: ", ")). You can find \(files.count == 1 ? "it" : "them") in the Files app."
-        case .clipEnded(let reason):
-            switch reason {
-            case .background: return "The video clip ended when the app left the screen. It was not started again."
-            case .lock: return "The video clip ended when the screen locked. It was not started again."
-            case .interruption: return "The video clip ended because of an interruption. It was not started again."
-            case .user, .stop: return "The video clip ended."
-            }
-        case .inkRepaired:
-            return "Some handwriting was brought back in line with what was saved."
-        case .inkNotSaved:
-            return "The latest handwriting could not be saved. It will be tried again."
-        case .clipNotSaved: return "The video clip could not be saved and is not on the page."
-        case .clipCutShort: return "The video clip stopped because of a problem. What was recorded before that has been kept, but it may not play."
-        case .recovered(let dropped):
-            if dropped.isEmpty {
-                return "The app was closed while this session was recording. Everything saved up to then has been kept."
-            }
-            return "The app was closed while this session was recording. \(dropped.count == 1 ? "One file" : "\(dropped.count) files") had not been saved and could not be kept: \(dropped.joined(separator: ", "))."
+        case .clipEnded, .clipNotSaved, .clipCutShort, .clipRecovered: return true
+        default: return false
         }
     }
 }

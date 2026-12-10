@@ -15,9 +15,9 @@ import UIKit
 final class StandInVideo {
     struct CouldNotWrite: Error {}
 
-    /// Called if the clip stops by itself. A real camera does that when it fails or the storage
-    /// fills; this one does it two seconds in, when the walkthrough asks it to.
-    var onStopped: (() -> Void)?
+    /// Called when the camera stops taking pictures by itself, before its file is finished.
+    /// This one does it two seconds in when the walkthrough asks it to.
+    var onStopping: (() -> Void)?
 
     private static let width = 320
     private static let height = 240
@@ -34,7 +34,7 @@ final class StandInVideo {
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
     private var sound: AVAssetWriterInput?
     private var soundFormat: CMAudioFormatDescription?
-    private var url: URL?
+    private var request: ClipRequest?
     private var style: ClockStyle = .twentyFourHour
     private var timer: Timer?
     /// On the device's own running clock, which is what the clip's length is measured by.
@@ -103,7 +103,7 @@ final class StandInVideo {
         self.picture = picture
         self.adaptor = adaptor
         self.style = style
-        url = request.url
+        self.request = request
         startedAt = ProcessInfo.processInfo.systemUptime
         lastFrameAt = -1
         lastFrameStep = -Self.frameSteps
@@ -135,8 +135,16 @@ final class StandInVideo {
         timer?.invalidate()
         timer = nil
         // Once only: a file cannot be finished twice.
-        guard !isFinishing, let writer, let picture, let url else { throw CouldNotWrite() }
+        guard !isFinishing, let writer, let picture, let request else { throw CouldNotWrite() }
         isFinishing = true
+        let url = request.url
+        // Core can keep and hash a cut-short clip as well as a completed one. Set the time on
+        // either result before handing its file back, after the writer has stopped.
+        defer {
+            if writer.status != .writing {
+                Self.alignMovieHeader(in: url, to: request.moment.wall)
+            }
+        }
         guard writer.status == .writing else {
             // The writer gave up by itself. What it had written is left where it is.
             Trace.note("camera: nothing to finish, the writer had stopped (status \(writer.status.rawValue), \(Self.bytes(url)) bytes on disk)")
@@ -173,6 +181,15 @@ final class StandInVideo {
         bytes(url) > 0
     }
 
+    /// The writer supplies its own header time. Match it to the tap used by both the page and
+    /// the Apple creation tag. If the header cannot be updated, keep the media the writer saved.
+    nonisolated static func alignMovieHeader(in url: URL, to time: Instant) {
+        guard holdsSomething(url) else { return }
+        if (try? QuickTimeMovieHeader.setCreationDate(in: url, to: time)) != true {
+            Trace.note("camera: the movie header's creation time could not be set")
+        }
+    }
+
     private nonisolated static func bytes(_ url: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
     }
@@ -184,6 +201,22 @@ final class StandInVideo {
         guard seconds.isFinite, seconds > 0 else { return nil }
         return Int((seconds * 1000).rounded())
     }
+
+    #if targetEnvironment(simulator)
+    /// A video sample can already be read from the growing clip. A movie header alone is not enough.
+    nonisolated static func hasSavedVideo(at url: URL) async -> Bool {
+        let asset = AVURLAsset(url: url, options: [AVURLAssetPreferPreciseDurationAndTimingKey: true])
+        guard let tracks = try? await asset.loadTracks(withMediaType: .video), let track = tracks.first,
+              let duration = try? await asset.load(.duration), CMTimeGetSeconds(duration) >= 1,
+              let reader = try? AVAssetReader(asset: asset) else { return false }
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: nil)
+        guard reader.canAdd(output) else { return false }
+        reader.add(output)
+        guard reader.startReading() else { return false }
+        defer { reader.cancelReading() }
+        return output.copyNextSampleBuffer() != nil
+    }
+    #endif
 
     // MARK: - Inside
 
@@ -204,23 +237,23 @@ final class StandInVideo {
         #if targetEnvironment(simulator)
         // For the walkthrough's record: when the file first holds something, and now and then how much.
         ticks += 1
-        if let url, ticks % (Self.framesASecond * 2) == 0 || (!saidOnDisk && Self.holdsSomething(url)) {
+        if let url = request?.url, ticks % (Self.framesASecond * 2) == 0 || (!saidOnDisk && Self.holdsSomething(url)) {
             saidOnDisk = saidOnDisk || Self.holdsSomething(url)
             Trace.note("camera: \(Int(elapsed * 1000)) ms in, \(Self.bytes(url)) bytes on disk")
         }
         #endif
     }
 
-    /// The camera has stopped without being asked. What it wrote is finished off and kept.
+    /// Stop taking pictures and let the session finish what the camera wrote.
     private func stopByItself() {
         guard timer != nil else { return }
-        // No more frames from here on, and this is not begun twice.
-        timer?.invalidate()
-        timer = nil
-        Task {
-            _ = try? await self.finish()
-            self.onStopped?()
+        if writer?.status == .writing {
+            stopTakingPictures()
+        } else {
+            timer?.invalidate()
+            timer = nil
         }
+        onStopping?()
     }
 
     /// One more frame, and silence up to the same moment. On a machine that is being held up,
@@ -318,7 +351,7 @@ final class StandInVideo {
     }
 
     /// What is written inside the file: the tags an iPhone's own camera writes (design spec 6.3).
-    /// The file's own header time is set by the system when writing begins.
+    /// The file's own header time is set by the system when writing begins and aligned at finish.
     private static func metadata(for request: ClipRequest) -> [AVMetadataItem] {
         func item(_ identifier: AVMetadataIdentifier, _ value: String) -> AVMetadataItem {
             let item = AVMutableMetadataItem()

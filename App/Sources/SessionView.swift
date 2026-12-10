@@ -95,11 +95,11 @@ struct SessionView: View {
             Button("Stop session") {
                 Task {
                     // The audio stops at once; a clip that is recording is then finished off.
-                    await session.stop()
-                    // If it could not be finished, stay here, where the reason is shown.
-                    if session.isFinished {
+                    let clipFailed = await session.stop()
+                    // A finished session with a clip failure stays open so its notice can be read.
+                    if session.isFinished && !clipFailed {
                         model.closeSession()
-                    } else {
+                    } else if !session.isFinished {
                         Trace.note("stop: the session is not finished, so its screen stays open")
                     }
                 }
@@ -201,9 +201,7 @@ struct SessionView: View {
             choose: { tool in
                 guard tool != session.ink.tool else { return }
                 // When the canvas replaces the note field, UIKit takes its keyboard down.
-                Trace.note("tool: choosing \(tool.rawValue)")
                 session.choose(tool)
-                Trace.note("tool: chose \(tool.rawValue)")
                 if !tool.draws {
                     focus.ask()
                 }

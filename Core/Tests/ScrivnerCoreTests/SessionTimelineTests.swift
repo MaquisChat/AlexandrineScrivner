@@ -305,13 +305,16 @@ final class SessionTimelineTests: XCTestCase {
         try unread.recoverAfterCrash(spanDurationMs: 42_000, at: moment(500))
         XCTAssertNil(clip(unread, id)?.durationMs); XCTAssertEqual(clip(unread, id)?.endedBy, .interruption)
     }
-    func testTheCrashLineIsNotBeforeTheEndOfAClip() throws {
+    func testTheClipCrashLineSaysWhenTheClipEnded() throws {
         // Paused, then a clip of 40 s whose length could be read: the session was alive at least until its end.
         var t = newTimeline()
         try t.startClip(file: "video/clip-0001.mov", gps: nil, at: moment(100))
         var back = SessionTimeline(resuming: t.manifest, ids: SeededIdSource(seed: 2))
         try back.recoverAfterCrash(spanDurationMs: nil, clipDurationsMs: ["video/clip-0001.mov": 40_000], at: moment(900))
-        XCTAssertEqual(back.manifest.items.last?.placement.at, moment(140).wall)
+        guard case .marker(let placement, let type, let detail)? = back.manifest.items.last else { return XCTFail() }
+        XCTAssertEqual(placement.at, moment(140).wall)
+        XCTAssertEqual(type, .clipEnded)
+        XCTAssertEqual(detail, "crash-recovered")
     }
 
     // MARK: - Handwriting

@@ -71,7 +71,7 @@ public enum MarkerType: String, Sendable, CaseIterable {
     case locationOff = "location-off"
     case locationOn = "location-on"
     /// A video clip ended without the owner asking, or could not be saved. `detail` says which:
-    /// `background`, `lock`, `interruption` or `not-saved`. It says nothing about the audio.
+    /// `background`, `lock`, `interruption`, `crash-recovered` or `not-saved`. It says nothing about the audio.
     case clipEnded = "clip-ended"
 }
 

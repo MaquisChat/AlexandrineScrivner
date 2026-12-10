@@ -9,6 +9,8 @@ public enum SessionNotice: Equatable, Sendable {
     case couldNotTakePhoto(String)
     /// The session was cut off last time. These files never reached the disk and were taken off the page.
     case recovered(dropped: [String])
+    /// A video clip was cut off while the microphone was idle. These files could not be kept.
+    case clipRecovered(dropped: [String])
     /// Files the session listed are no longer in its folder. They were taken off the page.
     case filesMissing([String])
     /// Files in the session's folder that its page does not list: written just before the app was
@@ -205,11 +207,30 @@ public final class SessionController {
         return controller
     }
 
+    /// A cut-off session, or one stopped while the camera was still finishing its clip.
+    public static func needsRepairOnOpen(_ manifest: Manifest) -> Bool {
+        manifest.hasOpenClip || manifest.spans.contains { $0.endedBy == nil } ||
+            !stoppedClipFilesAwaitingChecksums(in: manifest).isEmpty
+    }
+
+    /// The stopped video files that still need checksums, in page order. The last one may have
+    /// been waiting for the camera to finish writing when the app was closed.
+    public static func stoppedClipFilesAwaitingChecksums(in manifest: Manifest) -> [String] {
+        guard lastRecordingMarker(in: manifest) == .stopped, !manifest.hasOpenClip,
+              !manifest.spans.contains(where: { $0.endedBy == nil }) else { return [] }
+        return manifest.items.compactMap { item in
+            guard case .video(_, _, .stop?, _, let file, nil, _) = item,
+                  Manifest.isTidyRelativePath(file) else { return nil }
+            return file
+        }
+    }
+
     /// Opens an existing session to read it, add to it, or resume recording.
     ///
     /// If it was cut off (the app was closed mid-recording) it is repaired first, and left
     /// complete: its files get their checksums, with no "Stopped" line, since the owner did not
     /// stop it. Anything it lists whose file is gone is taken off the page. A notice says what was done.
+    /// If Stop was recorded while the camera was still finishing a clip, the session is also finished here.
     ///
     /// Location is off if the session was switched off when it was last open, or if `locationOn`
     /// (the app's setting) is off now. A session that is only opened and read is left exactly as
@@ -230,11 +251,14 @@ public final class SessionController {
         let loaded = try SessionStore.load(folder)
         let repaired = SessionStore.droppingMissingFiles(from: loaded, in: folder)
         removeEmptyClipFiles(repaired.dropped, in: folder)
-        let wasCutOff = SessionTimeline(resuming: loaded, ids: ids).needsRecovery
+        let audioWasCutOff = loaded.spans.contains { $0.endedBy == nil }
+        let wasCutOff = audioWasCutOff || loaded.hasOpenClip
+        let pendingStoppedClip = stoppedClipFilesAwaitingChecksums(in: loaded).last
         var timeline = SessionTimeline(resuming: repaired.manifest, ids: ids)
         var notices: [SessionNotice] = []
 
         if wasCutOff {
+            notices.append(audioWasCutOff ? .recovered(dropped: repaired.dropped) : .clipRecovered(dropped: repaired.dropped))
             // Close what was left open, at the audio's own length.
             if timeline.needsRecovery {
                 let openAudio = repaired.manifest.spans.last { $0.endedBy == nil }.map { folder.url(forRelativePath: $0.file) }
@@ -250,22 +274,34 @@ public final class SessionController {
                     }
                 }
                 try timeline.recoverAfterCrash(spanDurationMs: openAudio.flatMap(audioLength), clipDurationsMs: clipLengths,
-                                               at: clock.now())
-                notices.append(.recovered(dropped: repaired.dropped))
+                                               at: clock.now(), audioWasCutOff: audioWasCutOff)
                 if clipMayNotPlay {
                     notices.append(.clipCutShort)
                 }
             } else {
                 // Everything that was open was among the files that never reached the disk.
-                timeline.addCrashMarker()
-                notices.append(.recovered(dropped: repaired.dropped))
+                timeline.addCrashMarker(audioWasCutOff: audioWasCutOff)
             }
+        } else if !repaired.dropped.isEmpty {
+            notices.append(.filesMissing(repaired.dropped))
+        }
+
+        if let pending = pendingStoppedClip {
+            for case let .video(placement, _, _, _, file, _, _) in timeline.manifest.items where file == pending {
+                let duration = clipLength(folder.url(forRelativePath: file))
+                if let duration, duration > 0 {
+                    try timeline.setClip(id: placement.id, length: .file(duration))
+                } else {
+                    try timeline.setClip(id: placement.id, length: .unknown)
+                    notices.append(.clipCutShort)
+                }
+            }
+        }
+        if wasCutOff || pendingStoppedClip != nil {
             let unlisted = unlistedMedia(in: folder, manifest: timeline.manifest)
             if !unlisted.isEmpty {
                 notices.append(.filesNotListed(unlisted))
             }
-        } else if !repaired.dropped.isEmpty {
-            notices.append(.filesMissing(repaired.dropped))
         }
 
         // Handwriting: a block's files are written before the session lists what they hold, so a
@@ -292,10 +328,11 @@ public final class SessionController {
         let changed = !notices.isEmpty
         // The page is told when something is next added, not now: see `owesLocationOffLine`.
         controller.owesLocationOffLine = sessionSaysOn && !locationOn
-        if wasCutOff {
+        if wasCutOff || pendingStoppedClip != nil {
             // Everything is closed now, so the session is made complete as it stands: it can be
             // copied out and checked without anyone having to open it and press Stop. The owner can
             // still resume it; that makes it unfinished again until the next Stop.
+            controller.renameFolderIfNeeded()
             controller.finish()
         } else if changed {
             controller.save()
@@ -368,13 +405,14 @@ public final class SessionController {
     }
 
     /// The camera has finished the clip's file. `reason` is why it ended, `fileLengthMs` the
-    /// file's own length when the camera knows it, and `ended` the moment it really ended, for
-    /// the line on the page when nobody asked for it to end (now, if not given).
+    /// file's own length when the camera knows it, and `ended` the moment it really ended. That
+    /// moment is used for the line on the page and when the file's length is unknown.
     public func clipEnded(_ request: ClipRequest, by reason: ClipEnd, fileLengthMs: Int? = nil, at ended: Moment? = nil) {
         guard let clip = clipInFlight, clip.request == request else { return }      // answered already, or not ours
         clipInFlight = nil
+        let end = ended ?? clock.now()
         guard Self.holdsSomething(request.url) else {
-            clipWasNotSaved(clip)
+            clipWasNotSaved(clip, at: end)
             return
         }
         let length: ClipLength = fileLengthMs.map { .file($0) } ?? .byTheClock
@@ -385,14 +423,14 @@ public final class SessionController {
                     attempt { try timeline.setClip(id: id, length: .file(fileLengthMs)) }
                 }
             } else {
-                attempt { try timeline.endClip(id: id, by: reason, length: length, at: clock.now()) }
-                sayWhyItEnded(reason, at: ended)
+                attempt { try timeline.endClip(id: id, by: reason, length: length, at: end) }
+                sayWhyItEnded(reason, at: end)
             }
         } else if let id = list(request, at: request.moment) {
             // The camera never said it had begun, but the file is there: it is listed, and closed, now.
-            attempt { try timeline.endClip(id: id, by: clip.closedByStop ? .stop : reason, length: length, at: clock.now()) }
+            attempt { try timeline.endClip(id: id, by: clip.closedByStop ? .stop : reason, length: length, at: end) }
             if !clip.closedByStop {
-                sayWhyItEnded(reason, at: ended)
+                sayWhyItEnded(reason, at: end)
             }
         }
         settle(after: clip)
@@ -401,23 +439,25 @@ public final class SessionController {
     /// The camera could not start, stopped by itself, or could not finish the file. Whatever it
     /// left on disk is kept and listed, marked as cut short; if it left nothing, the clip is
     /// taken off the page. Either way the owner is told.
-    public func clipFailed(_ request: ClipRequest) {
+    public func clipFailed(_ request: ClipRequest, fileLengthMs: Int? = nil, at ended: Moment? = nil) {
         guard let clip = clipInFlight, clip.request == request else { return }
         clipInFlight = nil
+        let end = ended ?? clock.now()
         guard Self.holdsSomething(request.url) else {
-            clipWasNotSaved(clip)
+            clipWasNotSaved(clip, at: end)
             return
         }
+        let length: ClipLength = fileLengthMs.map { .file($0) } ?? .unknown
         if let id = clip.itemId {
             if clip.closedByStop {
-                attempt { try timeline.setClip(id: id, length: .unknown) }
+                attempt { try timeline.setClip(id: id, length: length) }
             } else {
-                attempt { try timeline.endClip(id: id, by: .interruption, length: .unknown, at: clock.now()) }
-                attempt { try timeline.addMarker(.clipEnded, detail: ClipEnd.interruption.rawValue, at: clock.now()) }
+                attempt { try timeline.endClip(id: id, by: .interruption, length: length, at: end) }
+                attempt { try timeline.addMarker(.clipEnded, detail: ClipEnd.interruption.rawValue, at: end) }
             }
         } else if let id = list(request, at: request.moment) {
             // It was never on the page, so the page needs no line saying it ended: the clip's own row says so.
-            attempt { try timeline.endClip(id: id, by: clip.closedByStop ? .stop : .interruption, length: .unknown, at: clock.now()) }
+            attempt { try timeline.endClip(id: id, by: clip.closedByStop ? .stop : .interruption, length: length, at: end) }
         }
         notices.append(.clipCutShort)
         settle(after: clip)
@@ -435,14 +475,14 @@ public final class SessionController {
 
     /// A clip that ended without the owner asking leaves a line on the page where it ended, and
     /// the owner is told. A clip the owner ended, or that ended with the session, needs neither.
-    private func sayWhyItEnded(_ reason: ClipEnd, at ended: Moment?) {
+    private func sayWhyItEnded(_ reason: ClipEnd, at ended: Moment) {
         guard reason != .user, reason != .stop else { return }
-        attempt { try timeline.addMarker(.clipEnded, detail: reason.rawValue, at: ended ?? clock.now()) }
+        attempt { try timeline.addMarker(.clipEnded, detail: reason.rawValue, at: ended) }
         notices.append(.clipEnded(reason))
     }
 
     /// The camera answered, but nothing is on disk, or only an empty file.
-    private func clipWasNotSaved(_ clip: ClipInFlight) {
+    private func clipWasNotSaved(_ clip: ClipInFlight, at ended: Moment) {
         // An empty file holds nothing, and left in the folder it would be picked up as a video.
         if FileManager.default.fileExists(atPath: clip.request.url.path) {
             try? FileManager.default.removeItem(at: clip.request.url)
@@ -450,7 +490,7 @@ public final class SessionController {
         if let id = clip.itemId {
             attempt { try timeline.removeItem(id: id) }
             if !clip.closedByStop {
-                attempt { try timeline.addMarker(.clipEnded, detail: "not-saved", at: clock.now()) }
+                attempt { try timeline.addMarker(.clipEnded, detail: "not-saved", at: ended) }
             }
         }
         notices.append(.clipNotSaved)
@@ -953,6 +993,10 @@ public final class SessionController {
 
     /// The latest thing the page says about recording.
     private var lastRecordingMarker: MarkerType? {
+        Self.lastRecordingMarker(in: manifest)
+    }
+
+    private static func lastRecordingMarker(in manifest: Manifest) -> MarkerType? {
         for item in manifest.items.reversed() {
             if case .marker(_, let type, _) = item, type != .locationOff, type != .locationOn, type != .clipEnded {
                 return type

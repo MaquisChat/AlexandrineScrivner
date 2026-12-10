@@ -81,29 +81,40 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// A session that was recording when the app was last closed is put right as soon as the app
-    /// opens: closed at the length of the audio that was kept, and made complete, so it can be
-    /// copied out as it stands. The list says what was done.
+    /// A session with audio or video cut off, or one stopped before a clip was checked, is
+    /// finished when the app opens. The list says what was done.
     private func repairSessionsThatWereCutOff() {
         for folder in SessionStore.sessions(in: sessionsRoot) {
             guard let manifest = try? SessionStore.load(folder),
-                  SessionTimeline(resuming: manifest, ids: RandomIdSource()).needsRecovery else { continue }
+                  SessionController.needsRepairOnOpen(manifest) else { continue }
             // Location is left exactly as the session had it; the setting applies when it is next opened.
             guard let repaired = try? InkRepair.open(folder, locationOn: true, location: StandInLocation(isOn: false)) else { continue }
-            Trace.note("put right at launch: a session that was cut off (\(repaired.notices.count) notices)")
-            var note = "“\(repaired.manifest.displayTitle)” was still recording when the app was last closed. Everything saved up to then has been kept."
+            Trace.note("put right at launch: an unfinished session (\(repaired.notices.count) notices)")
+            let title = repaired.manifest.displayTitle
+            let opening: String
+            switch repaired.notices.first {
+            case .clipRecovered?:
+                opening = "A video clip in “\(title)” ended when the app was last closed."
+            case .recovered?:
+                opening = "“\(title)” was still recording when the app was last closed."
+            default:
+                opening = "“\(title)” was stopped before all its files were checked."
+            }
+            var note = "\(opening) \(repaired.isFinished ? "Everything saved up to then has been kept." : "The session still could not be finished.")"
             for notice in repaired.notices {
-                if case .recovered(let dropped) = notice, !dropped.isEmpty {
-                    note += " Not kept, because \(dropped.count == 1 ? "it" : "they") had not been saved: \(dropped.joined(separator: ", "))."
-                }
-                if case .filesNotListed(let files) = notice {
+                switch notice {
+                case .recovered(let dropped), .clipRecovered(let dropped):
+                    if !dropped.isEmpty {
+                        note += " Not kept, because \(dropped.count == 1 ? "it" : "they") had not been saved: \(dropped.joined(separator: ", "))."
+                    }
+                case .filesNotListed(let files):
                     note += " In its folder but not on its page: \(files.joined(separator: ", "))."
-                }
-                if case .clipCutShort = notice {
+                case .clipCutShort:
                     note += " A video clip was cut off and may not play."
-                }
-                if case .inkRepaired = notice {
+                case .inkRepaired, .filesMissing, .couldNotSave:
                     note += " " + notice.text
+                default:
+                    break
                 }
             }
             launchNotes.append(note)

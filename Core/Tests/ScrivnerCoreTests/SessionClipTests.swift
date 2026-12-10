@@ -200,6 +200,18 @@ final class SessionClipTests: XCTestCase {
         XCTAssertEqual(c.prepareClip()?.file, "video/clip-0002.mov")                  // and nothing restarted it: the next clip is a new one
         XCTAssertTrue(NotesMarkdown.render(c.manifest).contains("*Video clip ended: the app left the screen*"))
     }
+
+    func testAClipWithNoFileLengthUsesTheMomentItEnded() throws {
+        let c = try start()
+        clock.advance(5); let request = try begin(c)
+        clock.advance(8); let left = clock.now()
+        clock.advance(30)
+
+        c.clipEnded(request, by: .background, at: left)
+
+        XCTAssertEqual(clips(c).first?.durationMs, 8_000)
+        XCTAssertEqual(c.manifest.items.last?.placement.at, left.wall)
+    }
     func testAClipEndedByTheOwnerWritesNoLine() throws {
         let c = try start()
         clock.advance(5); try film(c, seconds: 5, clock: clock)
@@ -321,6 +333,19 @@ final class SessionClipTests: XCTestCase {
         XCTAssertEqual(c.notices, [.clipCutShort]); XCTAssertFalse(c.isClipRecording)
         XCTAssertEqual(c.recorderState, .recording); XCTAssertEqual(faults(c), [])
     }
+    func testAFailedClipKeepsItsMeasuredLengthAndEndTime() throws {
+        let c = try start()
+        clock.advance(5); let request = try begin(c)
+        clock.advance(8); let ended = clock.now()
+        clock.advance(30); c.clipFailed(request, fileLengthMs: 7_800, at: ended)
+
+        XCTAssertEqual(clips(c).first?.durationMs, 7_800)
+        XCTAssertEqual(clips(c).first?.endedBy, .interruption)
+        XCTAssertEqual(c.manifest.items.last?.placement.at, ended.wall)
+        XCTAssertEqual(markers(c), ["Recording started", "Video clip ended: an interruption"])
+        XCTAssertEqual(c.notices, [.clipCutShort])
+        XCTAssertEqual(faults(c), [])
+    }
     func testAClipThatFailedBeforeItWasListedButLeftAFileIsListed() throws {
         let c = try start()
         clock.advance(5); let request = try XCTUnwrap(c.prepareClip())
@@ -385,6 +410,52 @@ final class SessionClipTests: XCTestCase {
         clock.advance(1); c.stop()                                                      // pressing Stop again changes nothing
         XCTAssertEqual(markers(c), ["Recording started", "Stopped"])
     }
+
+    func testReopeningAfterStopFinishesTheClipAndRenamesTheFolder() throws {
+        let c = try start()
+        let oldFolder = c.folder
+        clock.advance(5); let request = try begin(c)
+        clock.advance(8); c.stop()
+        c.setTitle("Stall holders")
+        XCTAssertEqual(c.folder, oldFolder)
+        let saved = try onDisk(c)
+        XCTAssertEqual(saved.title, "Stall holders")
+        XCTAssertFalse(c.isFinished)
+        XCTAssertTrue(SessionController.needsRepairOnOpen(saved))
+        XCTAssertEqual(SessionController.stoppedClipFilesAwaitingChecksums(in: saved), [request.file])
+
+        let recovered = try reopen(oldFolder, clipLength: { $0 == request.url ? 7_400 : nil })
+        XCTAssertEqual(recovered.recorderState, .stopped)
+        XCTAssertEqual(markers(recovered), ["Recording started", "Stopped"])
+        XCTAssertEqual(clips(recovered).first?.durationMs, 7_400)
+        XCTAssertEqual(clips(recovered).first?.endedBy, .stop)
+        XCTAssertNotNil(clips(recovered).first?.sha256)
+        XCTAssertTrue(recovered.isFinished)
+        XCTAssertTrue(recovered.folder.url.lastPathComponent.contains("Stall holders"))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: oldFolder.url.path))
+        XCTAssertTrue(exists(recovered, request.file))
+        XCTAssertEqual(SessionCheck.folder(recovered.folder).findings, [])
+        XCTAssertFalse(SessionController.needsRepairOnOpen(try onDisk(recovered)))
+
+        let reopened = try reopen(recovered.folder)
+        XCTAssertEqual(reopened.manifest, recovered.manifest)
+        XCTAssertEqual(reopened.notices, [])
+    }
+
+    func testReopeningAfterStopFinishesEvenWhenTheClipFileIsGone() throws {
+        let c = try start()
+        clock.advance(5); let request = try begin(c)
+        clock.advance(8); c.stop()
+        try FileManager.default.removeItem(at: request.url)
+
+        let recovered = try reopen(c.folder)
+        XCTAssertEqual(recovered.recorderState, .stopped)
+        XCTAssertEqual(markers(recovered), ["Recording started", "Stopped"])
+        XCTAssertTrue(clips(recovered).isEmpty)
+        XCTAssertEqual(recovered.notices, [.filesMissing([request.file])])
+        XCTAssertTrue(recovered.isFinished)
+        XCTAssertEqual(SessionCheck.folder(recovered.folder).findings, [])
+    }
     func testAnyAnswerAfterStopFinishesTheSession() throws {
         func stopped(_ title: String) throws -> (SessionController, ClipRequest) {
             clock = FakeClock(); audio = FakeAudio()
@@ -436,6 +507,7 @@ final class SessionClipTests: XCTestCase {
         clock.advance(5); let request = try begin(c)
         clock.advance(8); c.stop()
         clock.advance(2); c.resume()                                                    // the owner carries on before the camera has answered
+        XCTAssertEqual(SessionController.stoppedClipFilesAwaitingChecksums(in: try onDisk(c)), [])
         clock.advance(1); c.clipEnded(request, by: .stop, fileLengthMs: 8_000)
         XCTAssertTrue(c.isRecording); XCTAssertFalse(c.isFinished)
         XCTAssertEqual(c.notices, [])                                                   // in particular no "could not be finished"
@@ -540,6 +612,60 @@ final class SessionClipTests: XCTestCase {
         XCTAssertTrue(c.isFinished); XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
     }
 
+    func testAClipCutOffWhilePausedDoesNotInterruptTheAudio() throws {
+        let c = try start()
+        clock.advance(5); c.pause()
+        clock.advance(5); _ = try begin(c)
+        c.setTitle("Stall holders")
+        clock.advance(5)
+
+        let recovered = try reopen(c.folder, clipLength: { _ in 3_200 })
+        XCTAssertEqual(recovered.recorderState, .paused)
+        XCTAssertEqual(recovered.manifest.spans.map(\.endedBy), [.pause])
+        XCTAssertEqual(markers(recovered), ["Recording started", "Paused", "Video clip ended when the app was closed unexpectedly"])
+        XCTAssertEqual(recovered.notices, [.clipRecovered(dropped: [])])
+        XCTAssertEqual(clips(recovered).first?.endedBy, .interruption)
+        XCTAssertEqual(clips(recovered).first?.durationMs, 3_200)
+        XCTAssertTrue(recovered.isFinished)
+        XCTAssertTrue(recovered.folder.url.lastPathComponent.contains("Stall holders"))
+        XCTAssertEqual(SessionCheck.folder(recovered.folder).findings, [])
+    }
+
+    func testAClipCutOffAfterStopLeavesTheRecorderStopped() throws {
+        let c = try start()
+        clock.advance(5); c.stop()
+        clock.advance(5); _ = try begin(c)
+        clock.advance(5)
+
+        let recovered = try reopen(c.folder, clipLength: { _ in 3_200 })
+        XCTAssertEqual(recovered.recorderState, .stopped)
+        XCTAssertEqual(recovered.manifest.spans.map(\.endedBy), [.stop])
+        XCTAssertEqual(markers(recovered), ["Recording started", "Stopped", "Video clip ended when the app was closed unexpectedly"])
+        XCTAssertEqual(recovered.notices, [.clipRecovered(dropped: [])])
+        XCTAssertTrue(recovered.isFinished)
+        XCTAssertEqual(SessionCheck.folder(recovered.folder).findings, [])
+
+        let reopened = try reopen(recovered.folder)
+        XCTAssertEqual(reopened.recorderState, .stopped)
+        XCTAssertEqual(reopened.manifest, recovered.manifest)
+        XCTAssertEqual(reopened.notices, [])
+    }
+
+    func testAClipCutOffAfterStopStillHasItsOwnMarkerWhenTheFileIsGone() throws {
+        let c = try start()
+        clock.advance(5); c.stop()
+        clock.advance(5); let request = try begin(c)
+        try FileManager.default.removeItem(at: request.url)
+
+        let recovered = try reopen(c.folder)
+        XCTAssertEqual(recovered.recorderState, .stopped)
+        XCTAssertEqual(markers(recovered), ["Recording started", "Stopped", "Video clip ended when the app was closed unexpectedly"])
+        XCTAssertEqual(recovered.notices, [.clipRecovered(dropped: [request.file])])
+        XCTAssertTrue(clips(recovered).isEmpty)
+        XCTAssertTrue(recovered.isFinished)
+        XCTAssertEqual(SessionCheck.folder(recovered.folder).findings, [])
+    }
+
     // MARK: - Words
 
     func testNoticesAboutClipsAreSentences() throws {
@@ -548,9 +674,10 @@ final class SessionClipTests: XCTestCase {
         clock.advance(5); let broken = try begin(c); c.clipFailed(broken)
         clock.advance(5); let never = try XCTUnwrap(c.prepareClip()); c.clipFailed(never)
         XCTAssertEqual(c.notices, [.clipEnded(.background), .clipCutShort, .clipNotSaved])
-        for notice in c.notices {
-            let text = String(describing: notice)
-            XCTAssertFalse(text.contains("Error Domain") || text.contains("NSError"), text)
-        }
+        XCTAssertEqual(c.notices.map(\.text), [
+            "The video clip ended when the app left the screen. It was not started again.",
+            "The video clip stopped because of a problem. What was recorded before that has been kept, but it may not play.",
+            "The video clip could not be saved and is not on the page."
+        ])
     }
 }

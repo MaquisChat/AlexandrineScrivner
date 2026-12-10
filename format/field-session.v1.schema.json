@@ -131,7 +131,7 @@
         "utcOffset": { "$ref": "#/$defs/utcOffset", "description": "The device's offset from UTC at that instant." },
         "spanId": { "$ref": "#/$defs/id", "description": "The recording span it falls on. Absent when nothing was recording." },
         "offsetMs": { "$ref": "#/$defs/milliseconds", "description": "How far into that span's audio it falls, measured on the audio's own clock. Never past the end of the audio: something made in the last moments of a recording whose tail was lost sits at the end." },
-        "detail": { "type": "string", "description": "The reason, for an interruption. For clip-ended, why the clip ended: background, lock or interruption, or not-saved for a clip that could not be kept." }
+        "detail": { "type": "string", "description": "The reason for an interruption. For clip-ended it can be background, lock, interruption, crash-recovered or not-saved." }
       }
     },
     "text": {

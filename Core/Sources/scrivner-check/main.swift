@@ -37,12 +37,12 @@ enum MediaRead {
 }
 
 #if os(macOS)
-/// The movie header may describe only the first piece of a clip cut off while writing. Read
-/// through those pieces for the length. Keep using ExifTool for the tags the workbench reads.
-func readInterruptedClipLengths(in folder: SessionFolder, manifest: Manifest, facts: inout [String: MediaFacts]) async {
+/// The movie header may describe only the first piece of a clip cut off while writing, including
+/// one still being finished when the app closed after Stop. Read through those pieces for its length.
+func readRecoveredClipLengths(in folder: SessionFolder, manifest: Manifest, facts: inout [String: MediaFacts]) async {
     let root = folder.url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
     for case let .video(_, duration, reason, _, path, _, _) in manifest.items {
-        guard reason == .interruption, duration != nil, Manifest.isTidyRelativePath(path),
+        guard reason == .interruption || reason == .stop, duration != nil, Manifest.isTidyRelativePath(path),
               var file = facts[path], file.error == nil else { continue }
         let url = folder.url(forRelativePath: path).standardizedFileURL.resolvingSymlinksInPath()
         let components = url.pathComponents
@@ -92,7 +92,7 @@ func readMedia(in folder: SessionFolder, manifest: Manifest, exiftool: String) a
             facts[source.hasPrefix("./") ? String(source.dropFirst(2)) : source] = value
         }
         #if os(macOS)
-        await readInterruptedClipLengths(in: folder, manifest: manifest, facts: &facts)
+        await readRecoveredClipLengths(in: folder, manifest: manifest, facts: &facts)
         #endif
         return .facts(facts)
     } catch let problem as ExifToolOutputError {

@@ -49,6 +49,7 @@ public enum Wording {
             case "background": return "Video clip ended: the app left the screen"
             case "lock": return "Video clip ended: the screen locked"
             case "interruption": return "Video clip ended: an interruption"
+            case "crash-recovered": return "Video clip ended when the app was closed unexpectedly"
             case "not-saved": return "Video clip not saved"
             default: return "Video clip ended"
             }
@@ -64,5 +65,44 @@ public enum Wording {
             return "\(hours):\(two(minutes)):\(two(seconds % 60))"
         }
         return "\(minutes):\(two(seconds % 60))"
+    }
+}
+
+public extension SessionNotice {
+    /// The sentence shown to the owner.
+    var text: String {
+        switch self {
+        case .couldNotSave(let reason): return "The session could not be saved just now: \(reason). It will be tried again."
+        case .couldNotRecord(let reason): return "Recording could not start: \(reason). It will start as soon as it can."
+        case .couldNotTakePhoto(let reason): return reason
+        case .filesMissing(let files):
+            return "\(files.count == 1 ? "One file" : "\(files.count) files") this session listed \(files.count == 1 ? "is" : "are") no longer in its folder and \(files.count == 1 ? "has" : "have") been taken off the page: \(files.joined(separator: ", "))."
+        case .filesNotListed(let files):
+            return "\(files.count == 1 ? "One file" : "\(files.count) files") in this session's folder \(files.count == 1 ? "is" : "are") not on its page (saved just before the app was closed): \(files.joined(separator: ", ")). You can find \(files.count == 1 ? "it" : "them") in the Files app."
+        case .clipEnded(let reason):
+            switch reason {
+            case .background: return "The video clip ended when the app left the screen. It was not started again."
+            case .lock: return "The video clip ended when the screen locked. It was not started again."
+            case .interruption: return "The video clip ended because of an interruption. It was not started again."
+            case .user, .stop: return "The video clip ended."
+            }
+        case .inkRepaired:
+            return "Some handwriting was brought back in line with what was saved."
+        case .inkNotSaved:
+            return "The latest handwriting could not be saved. It will be tried again."
+        case .clipNotSaved: return "The video clip could not be saved and is not on the page."
+        case .clipCutShort: return "The video clip stopped because of a problem. What was recorded before that has been kept, but it may not play."
+        case .recovered(let dropped), .clipRecovered(let dropped):
+            let opening: String
+            if case .clipRecovered = self {
+                opening = "The app was closed while this session was making a video clip."
+            } else {
+                opening = "The app was closed while this session was recording."
+            }
+            if dropped.isEmpty {
+                return "\(opening) Everything saved up to then has been kept."
+            }
+            return "\(opening) \(dropped.count == 1 ? "One file" : "\(dropped.count) files") had not been saved and could not be kept: \(dropped.joined(separator: ", "))."
+        }
     }
 }

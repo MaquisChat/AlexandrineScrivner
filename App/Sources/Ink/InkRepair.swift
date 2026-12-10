@@ -4,21 +4,37 @@ import ScrivnerCore
 
 /// The one way a session that is on disk is opened: by the list, when a session is tapped, and
 /// when the app opens, for a session that was cut off. Both come through here, so that
-/// handwriting is put right the same way whichever of them gets to a session first.
+/// media is put right the same way whichever of them gets to a session first.
 @MainActor
 enum InkRepair {
-    /// Opens a session from its folder. One that was not finished first has the pictures of its
-    /// handwriting drawn again from their drawing data; then the session controller brings each
-    /// block's list of strokes back in line with the same data.
+    /// Opens a session from its folder. Put handwriting pictures and an interrupted clip's
+    /// header in order before the session controller repairs and checksums the files.
     static func open(_ folder: SessionFolder, locationOn: Bool, location: any LocationProviding) throws -> SessionController {
         // A session whose record cannot be read is left for the controller to refuse, in its own words.
         if let manifest = try? SessionStore.load(folder), !SessionCheck.isFinished(manifest) {
             redrawPictures(in: folder, manifest: manifest)
+            alignUnfinishedMovieDates(in: folder, manifest: manifest)
         }
         return try SessionController.open(
             folder, locationOn: locationOn, clock: SystemClock(), audio: StandInAudio(), location: location,
             ids: RandomIdSource(), audioLength: { StandInAudio.length(of: $0) },
             clipLength: { StandInVideo.length(of: $0) }, inkStrokes: { InkPicture.found(at: $0) })
+    }
+
+    /// A clip cut off during writing, even just after Stop, may have missed the writer's
+    /// finish step. Correct its stand-in movie header before Core takes its checksum.
+    private static func alignUnfinishedMovieDates(in folder: SessionFolder, manifest: Manifest) {
+        let root = folder.url.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let stopped = SessionController.stoppedClipFilesAwaitingChecksums(in: manifest).last
+        for item in manifest.items {
+            guard case .video(let placement, _, let reason, _, let file, nil, _) = item,
+                  reason == nil || (reason == .stop && file == stopped),
+                  Manifest.isTidyRelativePath(file) else { continue }
+            let url = folder.url(forRelativePath: file).standardizedFileURL.resolvingSymlinksInPath()
+            let components = url.pathComponents
+            guard components.count > root.count, components.starts(with: root) else { continue }
+            StandInVideo.alignMovieHeader(in: url, to: placement.at)
+        }
     }
 
     /// Draws each handwriting block's picture again from its drawing data.
