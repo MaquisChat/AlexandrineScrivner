@@ -17,17 +17,19 @@ final class SessionInkTests: XCTestCase {
     }
     override func tearDownWithError() throws { try? FileManager.default.removeItem(at: root) }
 
-    func start(locationOn: Bool = true, title: String? = "Market visit") throws -> SessionController {
+    func start(locationOn: Bool = true, title: String? = "Market visit", ids: any IdSource = SeededIdSource(seed: 61),
+               inkFileNumbers: InkFileNumbers = InkFileNumbers()) throws -> SessionController {
         try SessionController.start(title: title, participants: [], researcher: nil,
                                     device: DeviceInfo(model: "iPad14,1", os: "iPadOS 27.1", app: "0.1.0"),
                                     locationOn: locationOn, in: root, clock: clock, audio: audio, location: location,
-                                    ids: SeededIdSource(seed: 61))
+                                    ids: ids, inkFileNumbers: inkFileNumbers)
     }
-    func reopen(_ folder: SessionFolder, locationOn: Bool = true,
+    func reopen(_ folder: SessionFolder, locationOn: Bool = true, inkFileNumbers: InkFileNumbers = InkFileNumbers(),
                 inkStrokes: @escaping (URL) -> [InkFound]? = { _ in nil }) throws -> SessionController {
         audio = FakeAudio()
         return try SessionController.open(folder, locationOn: locationOn, clock: clock, audio: audio, location: location,
-                                          ids: SeededIdSource(seed: 62), audioLength: { _ in 10_000 }, inkStrokes: inkStrokes)
+                                          ids: SeededIdSource(seed: 62), inkFileNumbers: inkFileNumbers,
+                                          audioLength: { _ in 10_000 }, inkStrokes: inkStrokes)
     }
     /// Puts something at each of the block's two paths, as the app does before it reports strokes.
     func write(_ c: SessionController, _ content: String = "ink", line: UInt = #line) throws {
@@ -115,6 +117,38 @@ final class SessionInkTests: XCTestCase {
         c.closeInk()
         XCTAssertEqual(inks(c).map(\.file), ["ink/ink-0001.png"])
         XCTAssertEqual(c.prepareInk(), InkFiles(picture: "ink/ink-0003.png", data: "ink/ink-0003.drawing"))
+    }
+
+    func testClosingAndReopeningTheSessionKeepsItsInkNumbersUntilTheAppRelaunches() throws {
+        let numbers = InkFileNumbers()
+        let folder: SessionFolder
+        do {
+            let first = try start(title: nil, inkFileNumbers: numbers)
+            try beginBlock(first)
+            let erased = try beginBlock(first)
+            try write(first, "empty")
+            first.inkWritten([], endedAt: nil)
+            first.closeInk()
+            XCTAssertFalse(exists(first, erased.picture))
+            XCTAssertFalse(exists(first, erased.data))
+            let originalFolder = first.folder.url
+            first.setTitle("Another title")
+            first.stop()
+            XCTAssertNotEqual(first.folder.url, originalFolder)
+            folder = first.folder
+        }
+
+        let reopened = try reopen(folder, inkFileNumbers: numbers)
+        XCTAssertEqual(reopened.prepareInk(), InkFiles(picture: "ink/ink-0003.png", data: "ink/ink-0003.drawing"))
+        reopened.closeInk()
+
+        clock.advance(60)
+        let another = try start(ids: SeededIdSource(seed: 63), inkFileNumbers: numbers)
+        XCTAssertEqual(another.prepareInk(), InkFiles(picture: "ink/ink-0001.png", data: "ink/ink-0001.drawing"))
+        another.stop()
+
+        let relaunched = try reopen(folder)
+        XCTAssertEqual(relaunched.prepareInk(), InkFiles(picture: "ink/ink-0002.png", data: "ink/ink-0002.drawing"))
     }
 
     func testANameAlreadyOnDiskIsSkipped() throws {
@@ -383,6 +417,63 @@ final class SessionInkTests: XCTestCase {
         XCTAssertNil(c.openInkId)
         XCTAssertFalse(c.isFinished)                        // waiting for the clip's file
         c.clipEnded(request, by: .stop)
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
+    }
+
+    func testStopEndsAudioAndClipWhileWaitingForPendingInk() throws {
+        let c = try start()
+        let request = try XCTUnwrap(c.prepareClip())
+        try Data("clip".utf8).write(to: request.url)
+        c.clipStarted(request)
+        clock.advance(2)
+        try beginBlock(c)
+        let id = try XCTUnwrap(c.openInkId)
+        clock.advance(1)
+        let pending = stroke(40)
+        clock.advance(1)
+
+        c.stop(keepingInkOpen: true)
+        XCTAssertFalse(audio.isRunning)
+        XCTAssertEqual(c.recorderState, .stopped)
+        XCTAssertTrue(c.manifest.items.contains {
+            if case .video(_, _, .stop?, _, _, _, _) = $0 { return true }
+            return false
+        })
+        XCTAssertEqual(c.openInkId, id)
+        XCTAssertFalse(c.isFinished)
+        c.clipEnded(request, by: .stop)
+        XCTAssertFalse(c.isFinished)   // the clip is saved, but the drawing still needs to be written
+
+        try write(c, "retried ink")
+        c.inkWritten([.kept(0), pending], endedAt: clock.now().wall)
+        XCTAssertEqual(inks(c)[0].strokes[1].offsetMs, 3_000)
+        XCTAssertFalse(c.isFinished)
+        c.closeInk()
+        XCTAssertTrue(c.isFinished)
+        XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
+    }
+
+    func testStopWithPendingFirstStrokeWaitsWithoutListingUnsavedInk() throws {
+        let c = try start()
+        clock.advance(1)
+        let pending = stroke()
+        clock.advance(1)
+
+        c.stop(keepingInkOpen: true)
+        XCTAssertFalse(audio.isRunning)
+        XCTAssertEqual(c.recorderState, .stopped)
+        XCTAssertFalse(c.isFinished)
+        let files = try XCTUnwrap(c.openInkFiles)
+        XCTAssertNil(c.openInkId)
+        XCTAssertTrue(inks(try onDisk(c)).isEmpty)
+        XCTAssertFalse(exists(c, files.data))
+        XCTAssertFalse(exists(c, files.picture))
+
+        try write(c)
+        c.inkWritten([pending], endedAt: clock.now().wall)
+        XCTAssertEqual(inks(c).first?.strokes.first?.offsetMs, 1_000)
+        c.closeInk()
         XCTAssertTrue(c.isFinished)
         XCTAssertEqual(SessionCheck.folder(c.folder).findings, [])
     }
@@ -778,6 +869,151 @@ final class SessionInkTests: XCTestCase {
         XCTAssertFalse(asked)
         XCTAssertEqual(inks(later).count, 1)
         XCTAssertEqual(try Data(contentsOf: later.folder.sessionJSON), before)
+    }
+
+    private func reopenWithInkRepair(_ folder: SessionFolder, rebuilding: (InkFiles, Instant, UTCOffset) -> Bool,
+                                    reading: (URL) -> [InkFound]?) throws -> SessionController {
+        try SessionController.open(folder, locationOn: true, clock: clock, audio: FakeAudio(), location: location,
+                                   ids: SeededIdSource(seed: 63), audioLength: { _ in 10_000 },
+                                   rebuildInkPicture: rebuilding, inkStrokes: reading)
+    }
+
+    func testAFirstInkBlockWrittenBeforeTheCrashReturnsToThePage() throws {
+        let first = try start()
+        clock.advance(3)
+        let began = clock.now().wall
+        let files = first.prepareInk()
+        try write(first)
+        XCTAssertTrue(inks(try onDisk(first)).isEmpty)
+
+        let writtenOffset = clock.offset
+        clock.offset = UTCOffset(string: "-08:00")!
+        let later = try reopenWithInkRepair(first.folder, rebuilding: { recovered, at, offset in
+            XCTAssertEqual(recovered, files)
+            XCTAssertEqual(at, began)
+            XCTAssertEqual(offset, writtenOffset)
+            return (try? Data("redrawn picture".utf8).write(to: first.folder.url(forRelativePath: files.picture))) != nil
+        }) { url in
+            XCTAssertEqual(url, first.folder.url(forRelativePath: files.data))
+            return [InkFound(at: began.adding(milliseconds: 300), bounds: [15, 30, 100, 20], ended: began.adding(milliseconds: 400)),
+                    InkFound(at: began, bounds: [10, 0, 100, 20], ended: began.adding(milliseconds: 250))]
+        }
+        let block = try XCTUnwrap(inks(later).first)
+        XCTAssertEqual(block.placement.at, began)
+        XCTAssertEqual(block.placement.utcOffset, writtenOffset)
+        XCTAssertNil(block.placement.spanId)
+        XCTAssertNil(block.placement.offsetMs)
+        XCTAssertEqual(block.endAt, began.adding(milliseconds: 400))
+        XCTAssertEqual(block.strokes.map(\.at), [began.adding(milliseconds: 300), began])
+        XCTAssertTrue(block.strokes.allSatisfy { $0.spanId == nil && $0.offsetMs == nil })
+        XCTAssertEqual([block.file, block.data], [files.picture, files.data])
+        XCTAssertEqual(later.manifest.items.map(\.kind), ["marker", "ink", "marker"])
+        XCTAssertEqual(later.notices, [.recovered(dropped: []), .inkRepaired(1)])
+        XCTAssertTrue(later.isFinished)
+        XCTAssertEqual(SessionCheck.folder(later.folder).findings, [])
+        XCTAssertEqual(try Data(contentsOf: later.folder.url(forRelativePath: files.picture)), Data("redrawn picture".utf8))
+    }
+
+    func testOpeningAStoppedSessionRecoversADrawingWithNoPictureAndFinishesAgain() throws {
+        let first = try start()
+        let earlier = try beginBlock(first)
+        clock.advance(3)
+        first.stop()
+        let before = try onDisk(first)
+        XCTAssertTrue(SessionCheck.isFinished(before))
+        clock.advance(2)
+        let began = clock.now().wall
+        let files = first.prepareInk()
+        try Data("drawing".utf8).write(to: first.folder.url(forRelativePath: files.data))
+        XCTAssertEqual(try onDisk(first), before)
+        XCTAssertFalse(exists(first, files.picture))
+
+        let later = try reopenWithInkRepair(first.folder, rebuilding: { recovered, at, _ in
+            XCTAssertEqual(recovered, files)
+            XCTAssertEqual(at, began)
+            return (try? Data("picture".utf8).write(to: first.folder.url(forRelativePath: files.picture))) != nil
+        }) { url in
+            XCTAssertEqual(url, first.folder.url(forRelativePath: files.data))
+            return [InkFound(at: began, bounds: [10, 0, 100, 20])]
+        }
+        XCTAssertTrue(later.isFinished)
+        XCTAssertEqual(later.recorderState, .stopped)
+        XCTAssertEqual(later.notices, [.inkRepaired(1)])
+        XCTAssertEqual(inks(later).map(\.file), [earlier.picture, files.picture])
+        XCTAssertEqual(inks(later).first?.sha256, inks(before).first?.sha256)
+        XCTAssertEqual(later.manifest.spans, before.spans)
+        XCTAssertEqual(SessionCheck.folder(later.folder).findings, [])
+
+        let saved = try Data(contentsOf: later.folder.sessionJSON)
+        let again = try reopenWithInkRepair(later.folder, rebuilding: { _, _, _ in
+            XCTFail("the recovered picture should already be listed")
+            return false
+        }) { _ in
+            XCTFail("a finished block should not be read again")
+            return nil
+        }
+        XCTAssertTrue(again.isFinished)
+        XCTAssertEqual(again.notices, [])
+        XCTAssertEqual(try Data(contentsOf: again.folder.sessionJSON), saved)
+    }
+
+    func testOnlyReadableCanonicalInkPairsAreRecoveredAndFilesAreKeptWhenARebuildFails() throws {
+        let first = try start()
+        first.stop()
+        let saved = try Data(contentsOf: first.folder.sessionJSON)
+        let paths = ["ink/ink-0001.drawing", "ink/ink-0002.drawing", "ink/ink-0003.drawing",
+                     "ink/ink-0004.drawing", "ink/ink-00004.drawing", "ink/ink-0000.drawing", "ink/ink-0005.png",
+                     "ink/ink-0006.drawing"]
+        for path in paths {
+            try Data(path.utf8).write(to: first.folder.url(forRelativePath: path))
+        }
+        let link = first.folder.url(forRelativePath: "ink/ink-0007.drawing")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: first.folder.url(forRelativePath: paths[0]))
+        let linkedPicture = first.folder.url(forRelativePath: "ink/ink-0006.png")
+        try FileManager.default.createSymbolicLink(at: linkedPicture, withDestinationURL: first.folder.url(forRelativePath: "ink/missing.png"))
+
+        var read: [String] = []
+        var rebuilt: [String] = []
+        let later = try reopenWithInkRepair(first.folder, rebuilding: { files, _, _ in
+            rebuilt.append(files.data)
+            return false
+        }) { url in
+            read.append(url.lastPathComponent)
+            switch url.lastPathComponent {
+            case "ink-0001.drawing": return nil
+            case "ink-0002.drawing": return []
+            case "ink-0003.drawing": return [InkFound(at: clock.now().wall, bounds: [0, 0, .infinity, 1])]
+            default: return [InkFound(at: clock.now().wall, bounds: [0, 0, 1, 1])]
+            }
+        }
+        XCTAssertEqual(read, ["ink-0001.drawing", "ink-0002.drawing", "ink-0003.drawing", "ink-0004.drawing"])
+        XCTAssertEqual(rebuilt, ["ink/ink-0004.drawing"])
+        XCTAssertTrue(inks(later).isEmpty)
+        XCTAssertEqual(later.notices, [])
+        XCTAssertEqual(try Data(contentsOf: later.folder.sessionJSON), saved)
+        for path in paths {
+            XCTAssertEqual(try Data(contentsOf: first.folder.url(forRelativePath: path)), Data(path.utf8))
+        }
+    }
+
+    func testRestoringInkInAFinishedSessionKeepsItsEarlierChecksums() throws {
+        let first = try start()
+        let earlier = try beginBlock(first)
+        first.stop()
+        let checksum = inks(first).first?.sha256
+        // A different problem in the folder must still be visible to the checker after recovery.
+        try Data("changed".utf8).write(to: first.folder.url(forRelativePath: earlier.picture))
+        clock.advance(2)
+        let began = clock.now().wall
+        let files = first.prepareInk()
+        try write(first)
+
+        let later = try reopenWithInkRepair(first.folder, rebuilding: { _, _, _ in true }) { _ in
+            [InkFound(at: began, bounds: [10, 0, 100, 20])]
+        }
+        XCTAssertEqual(inks(later).map(\.file), [earlier.picture, files.picture])
+        XCTAssertEqual(inks(later).first?.sha256, checksum)
+        XCTAssertEqual(SessionCheck.folder(later.folder).findings.map(\.subject), [earlier.picture])
     }
 
     func testABlockWhoseFileNeverReachedTheDiskIsDroppedAndNamed() throws {

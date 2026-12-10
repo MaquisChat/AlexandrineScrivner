@@ -385,6 +385,18 @@ public struct SessionTimeline: Sendable {
         return placement.id
     }
 
+    /// Restores an existing block in page order. All of its recovered strokes keep their time,
+    /// with no place on the audio. This can run before an abandoned span is closed.
+    mutating func restoreInk(files: InkFiles, drawing: [InkFound], at: Instant, utcOffset: UTCOffset) {
+        let placement = Placement(id: ids.next(at: at), at: at, utcOffset: utcOffset, spanId: nil, offsetMs: nil)
+        let strokes = drawing.map { InkStroke(at: $0.at, spanId: nil, offsetMs: nil, bounds: $0.bounds) }
+        let endAt = drawing.map { max($0.at, $0.ended ?? $0.at) }.max()
+        let item = Item.ink(placement, endAt: endAt, file: files.picture, sha256: nil,
+                            data: files.data, dataSha256: nil, strokes: strokes)
+        let index = manifest.items.firstIndex { $0.placement.at > at } ?? manifest.items.endIndex
+        manifest.items.insert(item, at: index)
+    }
+
     /// The strokes now in a block, and when the latest of them ended. The block keeps its time,
     /// its place on the audio, its files and its place on the page, whatever was added or erased.
     /// Its two checksums go: its files have changed, and a checksum must never sit beside a file

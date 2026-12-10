@@ -111,8 +111,7 @@ public final class SessionController {
         var owesFinish = false
     }
     private var inkInFlight: InkInFlight?
-    /// The highest handwriting number ever handed out in this run, so a number is never used twice.
-    private var highestInkNumber = 0
+    private let inkFileNumbers: InkFileNumbers
 
     /// The app's setting was off when this session was opened, although the session itself last
     /// said location was on. The page gets its "Location off" line as soon as something is added
@@ -128,10 +127,10 @@ public final class SessionController {
     public var manifest: Manifest { timeline.manifest }
     public var isRecording: Bool { timeline.isRecording }
 
-    /// No span is open, no clip is still recording and every file has its checksum: the session
-    /// can be shared as it stands.
+    /// No span is open, no clip or deferred handwriting write is pending and every file has its
+    /// checksum: the session can be shared as it stands.
     public var isFinished: Bool {
-        clipInFlight == nil && SessionCheck.isFinished(manifest)
+        clipInFlight == nil && inkInFlight?.owesFinish != true && SessionCheck.isFinished(manifest)
     }
 
     /// True from the moment the camera began a clip until it has answered, whether or not Stop
@@ -172,13 +171,15 @@ public final class SessionController {
     }
 
     private init(timeline: SessionTimeline, folder: SessionFolder, locationOn: Bool,
-                 clock: any SessionClock, audio: any AudioRecording, location: any LocationProviding) {
+                 clock: any SessionClock, audio: any AudioRecording, location: any LocationProviding,
+                 inkFileNumbers: InkFileNumbers) {
         self.timeline = timeline
         self.folder = folder
         self.isLocationOn = locationOn
         self.clock = clock
         self.audio = audio
         self.location = location
+        self.inkFileNumbers = inkFileNumbers
     }
 
     // MARK: - Starting and opening
@@ -187,7 +188,8 @@ public final class SessionController {
     /// If the microphone cannot be had, the session still exists, and recording starts when it can.
     public static func start(title: String?, participants: [String], researcher: String?, device: DeviceInfo,
                              locationOn: Bool, in root: URL, clock: any SessionClock, audio: any AudioRecording,
-                             location: any LocationProviding, ids: any IdSource) throws -> SessionController {
+                             location: any LocationProviding, ids: any IdSource,
+                             inkFileNumbers: InkFileNumbers = InkFileNumbers()) throws -> SessionController {
         let now = clock.now()
         let timeline = SessionTimeline(title: tidy(title ?? ""), participants: participants, researcher: researcher,
                                        device: device,
@@ -195,7 +197,7 @@ public final class SessionController {
                                        at: now, ids: ids)
         let folder = try SessionStore.create(timeline.manifest, in: root)
         let controller = SessionController(timeline: timeline, folder: folder, locationOn: locationOn,
-                                           clock: clock, audio: audio, location: location)
+                                           clock: clock, audio: audio, location: location, inkFileNumbers: inkFileNumbers)
         controller.canSetStartLocation = locationOn
         controller.wantsToRecord = true
         controller.beginSpan()
@@ -240,10 +242,13 @@ public final class SessionController {
     /// `clipLength` does the same for a video clip that was still recording when the app was cut
     /// off. Such a clip is kept if its file holds anything; the owner is told when its length
     /// cannot be read, since it may then not play.
+    /// `rebuildInkPicture` puts a picture in place for a readable drawing whose row was never saved.
     public static func open(_ folder: SessionFolder, locationOn: Bool, clock: any SessionClock,
                             audio: any AudioRecording, location: any LocationProviding, ids: any IdSource,
+                            inkFileNumbers: InkFileNumbers = InkFileNumbers(),
                             audioLength: (URL) -> Int?,
                             clipLength: (URL) -> Int? = { _ in nil },
+                            rebuildInkPicture: (InkFiles, Instant, UTCOffset) -> Bool = { _, _, _ in false },
                             inkStrokes: (URL) -> [InkFound]? = { _ in nil }) throws -> SessionController {
         guard FileManager.default.fileExists(atPath: folder.sessionJSON.path) else {
             throw SessionControllerError.notASession(folder.url.lastPathComponent)
@@ -254,8 +259,33 @@ public final class SessionController {
         let audioWasCutOff = loaded.spans.contains { $0.endedBy == nil }
         let wasCutOff = audioWasCutOff || loaded.hasOpenClip
         let pendingStoppedClip = stoppedClipFilesAwaitingChecksums(in: loaded).last
+        let wasFinished = SessionCheck.isFinished(loaded)
         var timeline = SessionTimeline(resuming: repaired.manifest, ids: ids)
         var notices: [SessionNotice] = []
+
+        // Restore a first block before marking the crash, so its time can inform the marker.
+        var restoredInk = Set<String>()
+        var restoredChecksums: [String: String] = [:]
+        for files in SessionStore.unlistedInk(in: folder, manifest: loaded) {
+            let data = folder.url(forRelativePath: files.data)
+            let picture = folder.url(forRelativePath: files.picture)
+            guard let drawing = inkStrokes(data),
+                  let began = drawing.map(\.at).min(),
+                  drawing.allSatisfy({ $0.bounds.count == 4 && $0.bounds.allSatisfy(\.isFinite) }) else { continue }
+            // PencilKit saves the instant. Use the last recorded offset before that stroke.
+            let offset = loaded.items.last { $0.placement.at <= began }?.placement.utcOffset ?? loaded.utcOffset
+            guard rebuildInkPicture(files, began, offset), holdsSomething(picture) else { continue }
+            if wasFinished {
+                // Keep the earlier checksums. They still describe what was last saved there.
+                guard let pictureSum = try? SHA256Hex.ofFile(at: picture),
+                      let dataSum = try? SHA256Hex.ofFile(at: data) else { continue }
+                restoredChecksums[files.picture] = pictureSum
+                restoredChecksums[files.data] = dataSum
+            }
+            timeline.restoreInk(files: files, drawing: drawing, at: began, utcOffset: offset)
+            restoredInk.insert(files.data)
+        }
+        if !restoredChecksums.isEmpty { timeline.setChecksums(restoredChecksums) }
 
         if wasCutOff {
             notices.append(audioWasCutOff ? .recovered(dropped: repaired.dropped) : .clipRecovered(dropped: repaired.dropped))
@@ -306,12 +336,10 @@ public final class SessionController {
 
         // Handwriting: a block's files are written before the session lists what they hold, so a
         // session that was not finished may list strokes its drawing no longer has, or miss some.
-        // A finished session was closed properly and is not touched.
-        if !SessionCheck.isFinished(loaded) {
-            let mended = try bringInkIntoLine(&timeline, in: folder, reading: inkStrokes)
-            if mended > 0 {
-                notices.append(.inkRepaired(mended))
-            }
+        // A finished session's listed blocks were closed properly and are left alone.
+        let mended = wasFinished ? 0 : try bringInkIntoLine(&timeline, in: folder, excluding: restoredInk, reading: inkStrokes)
+        if mended + restoredInk.count > 0 {
+            notices.append(.inkRepaired(mended + restoredInk.count))
         }
 
         // Location: what the session itself last said, unless the app's setting has been turned off since.
@@ -323,7 +351,7 @@ public final class SessionController {
             }
         }
         let controller = SessionController(timeline: timeline, folder: folder, locationOn: sessionSaysOn && locationOn,
-                                           clock: clock, audio: audio, location: location)
+                                           clock: clock, audio: audio, location: location, inkFileNumbers: inkFileNumbers)
         controller.notices = notices
         let changed = !notices.isEmpty
         // The page is told when something is next added, not now: see `owesLocationOffLine`.
@@ -333,6 +361,8 @@ public final class SessionController {
             // copied out and checked without anyone having to open it and press Stop. The owner can
             // still resume it; that makes it unfinished again until the next Stop.
             controller.renameFolderIfNeeded()
+            controller.finish()
+        } else if !restoredInk.isEmpty && !wasFinished && lastRecordingMarker(in: loaded) == .stopped {
             controller.finish()
         } else if changed {
             controller.save()
@@ -536,14 +566,24 @@ public final class SessionController {
     /// Ends the session: closes what is open, then gives every file its checksum. The session can
     /// still be read, added to, or resumed afterwards. Stopping a stopped session changes nothing.
     public func stop() {
+        stop(keepingInkOpen: false)
+    }
+
+    /// Stops audio and ends any clip on the page immediately. When the app still has ink to write,
+    /// finishing waits until it has written its files and closes the block.
+    public func stop(keepingInkOpen: Bool) {
         wantsToRecord = false
         interruptionReason = nil
-        closeInk()
+        if !keepingInkOpen { closeInk() }
         finishOpenNote()
         if isRecording {
             endSpan(by: .stop, detail: nil)
         } else if lastRecordingMarker != .stopped {
             attempt { try timeline.addMarker(.stopped, at: clock.now()) }
+        }
+        if keepingInkOpen {
+            if inkInFlight == nil { prepareInk() }
+            inkInFlight?.owesFinish = true
         }
         if var clip = clipInFlight {
             // The camera has not answered yet. The clip is closed on the page now, as ended by
@@ -561,7 +601,7 @@ public final class SessionController {
         // Saved before the files are read through, so being closed during that leaves a session
         // that was plainly stopped, not one that looks cut off.
         save()
-        finish()
+        if !keepingInkOpen { finish() }
     }
 
     /// Something else took the microphone: a phone call, another app.
@@ -692,8 +732,7 @@ public final class SessionController {
         // Counting what is listed and what is already on disk; then never below a number handed out before.
         let free = SessionStore.nextFile(.inkPicture, ext: "png", in: manifest, onDiskIn: folder)
         let digits = free.dropFirst("ink/ink-".count).prefix { $0.isNumber }
-        let number = max(Int(digits) ?? 1, highestInkNumber + 1)
-        highestInkNumber = number
+        let number = inkFileNumbers.takeNext(for: manifest.id, firstFree: Int(digits) ?? 1)
         let name = String(number)
         let stem = "ink/ink-" + String(repeating: "0", count: max(0, 4 - name.count)) + name
         let files = InkFiles(picture: stem + ".png", data: stem + ".drawing")
@@ -874,10 +913,12 @@ public final class SessionController {
     /// drawing has is added with its time and no place on the audio. A block whose drawing has no
     /// stroke is taken off the page and its files deleted. Returns how many blocks were changed.
     private static func bringInkIntoLine(_ timeline: inout SessionTimeline, in folder: SessionFolder,
+                                         excluding restored: Set<String>,
                                          reading read: (URL) -> [InkFound]?) throws -> Int {
         var changed = 0
         for item in timeline.manifest.items {
             guard case .ink(let placement, let endAt, let file, _, let data, _, let listed) = item,
+                  !restored.contains(data),
                   Manifest.isTidyRelativePath(data), Manifest.isTidyRelativePath(file),
                   let drawing = read(folder.url(forRelativePath: data)) else { continue }
             // When the latest stroke still in the drawing ended, where the drawing can say.
