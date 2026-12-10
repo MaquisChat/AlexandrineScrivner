@@ -12,6 +12,7 @@ struct ClipToPlay: Identifiable {
 struct ClipPlayer: View {
     let clip: ClipToPlay
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @State private var player: AVPlayer?
     @State private var cannotPlay = false
 
@@ -38,6 +39,13 @@ struct ClipPlayer: View {
                     Button("Done") { dismiss() }
                         .accessibilityIdentifier("clip-player-done")
                 }
+            }
+        }
+        .accessibilityHidden(scenePhase != .active)
+        .overlay {
+            // The session's shade is underneath this sheet.
+            if scenePhase != .active {
+                PrivacyShade()
             }
         }
         .onAppear {

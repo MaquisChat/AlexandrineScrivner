@@ -31,6 +31,13 @@ struct PlainLayout: View {
             NoticeBanner(notices: session.notices) { session.clearNotices() }
             StateBanner(session: session)
             page
+            if !wide && !ink.offersHandwriting {
+                // On the phone, the page above the floating buttons has its own frame. The
+                // camera tile can move throughout that frame with the keyboard up.
+                floatingButtons
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
+            }
         }
     }
 
@@ -63,7 +70,17 @@ struct PlainLayout: View {
                 Spacer(minLength: 0)
                 pill
             }
-            LocationButton(session: session, action: actions.toggleLocation)
+            HStack(spacing: 8) {
+                LocationButton(session: session, action: actions.toggleLocation)
+                if session.isClipRecording && !session.clipSoundIsLive {
+                    Spacer(minLength: 0)
+                    Text("Video without sound")
+                        .font(Theme.ui(12, .semibold))
+                        .foregroundStyle(Theme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("video-without-sound")
+                }
+            }
         }
         .padding(.horizontal, 20)
         .padding(.top, 10)
@@ -173,16 +190,16 @@ struct PlainLayout: View {
             // the line being written is never underneath it: the tools on an iPad, and the
             // buttons where they are not down the left edge.
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                VStack(spacing: 8) {
-                    if ink.offersHandwriting {
+                if ink.offersHandwriting {
+                    VStack(spacing: 8) {
                         ToolPill(ink: ink, choose: actions.choose)
+                        if !wide {
+                            floatingButtons
+                        }
                     }
-                    if !wide {
-                        floatingButtons
-                    }
+                    .padding(.top, 6)
+                    .padding(.bottom, 10)
                 }
-                .padding(.top, 6)
-                .padding(.bottom, 10)
             }
             .onChange(of: session.rows.count) {
                 withAnimation { proxy.scrollTo("note-field", anchor: .bottom) }

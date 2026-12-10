@@ -21,36 +21,25 @@ struct CameraTile: View {
     var isOnDisk = false
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        ZStack {
             RoundedRectangle(cornerRadius: 12)
                 .fill(Color(red: 0.11, green: 0.106, blue: 0.098))
-            VStack(spacing: 5) {
-                Image(systemName: "video")
-                    .font(.system(size: size.width < 100 ? 16 : 22))
-                Text("Stand-in camera")
-                    .font(.system(size: size.width < 100 ? 9 : 11, weight: .semibold))
-                Text("Drag to move")
-                    .font(.system(size: size.width < 100 ? 8 : 10))
+            VStack(spacing: 0) {
+                recordingBadge
+                    .padding(6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(spacing: 5) {
+                    Image(systemName: "video")
+                        .font(.system(size: size.width < 100 ? 16 : 22))
+                    Text("Stand-in camera")
+                        .font(.system(size: size.width < 100 ? 9 : 11, weight: .semibold))
+                    Text("Drag to move")
+                        .font(.system(size: size.width < 100 ? 8 : 10))
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(Color.white.opacity(0.78))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .multilineTextAlignment(.center)
-            .foregroundStyle(Color.white.opacity(0.78))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            HStack(spacing: 4) {
-                Circle()
-                    .fill(Color.white)
-                    .frame(width: 6, height: 6)
-                Text(soundIsLive ? counter : "\(counter) · no sound")
-                    .font(.system(size: 11, weight: .semibold))
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .foregroundStyle(Color.white)
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3)
-            .background(Theme.alarm)
-            .clipShape(Capsule())
-            .padding(6)
         }
         .frame(width: size.width, height: size.height)
         .shadow(color: Color.black.opacity(0.22), radius: 10, y: 6)
@@ -58,6 +47,30 @@ struct CameraTile: View {
         .accessibilityLabel("Stand-in camera view, recording \(counter)\(soundIsLive ? "" : ", no sound"). Drag to move.")
         .accessibilityValue(isOnDisk ? "on disk" : "")
         .accessibilityIdentifier("camera-tile")
+    }
+
+    private var recordingBadge: some View {
+        VStack(spacing: 1) {
+            HStack(spacing: 4) {
+                Circle()
+                    .fill(Color.white)
+                    .frame(width: 6, height: 6)
+                Text(counter)
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            if !soundIsLive {
+                // Give these words their own line so the counter cannot crowd them out.
+                Text("No sound").fixedSize()
+            }
+        }
+        .font(.system(size: 11, weight: .semibold))
+        .foregroundStyle(Color.white)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(Theme.alarm)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
     /// The tile's size in an area: full size, or two thirds where the area is low.
