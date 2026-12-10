@@ -693,12 +693,11 @@ final class PadWalkthroughTests: Walk {
 
         // Leave and come back without closing the app or turning the iPad. The block stays open.
         XCUIDevice.shared.press(.home)
-        XCTAssertTrue(eventually(within: 20) {
-            let state = app.state
-            return state == .runningBackground || state == .runningBackgroundSuspended
-        }, "the app goes behind before it is brought back")
+        // The simulator reported the wrong running state while showing the Home Screen.
+        shot("pad1-on-home-screen")
         app.activate()
-        XCTAssertTrue(eventually(within: 40) { strokeCount == 5 }, "all five strokes are still in the writing area after coming back")
+        XCTAssertTrue(eventually(within: 40) { recorderState == "recording" && strokeCount == 5 },
+                      "recording and all five strokes in the open writing area remain after coming back")
         XCTAssertEqual(inkRows.count, 0, "leaving the app did not put the open block on the page")
         shot("pad1-after-returning")
 
