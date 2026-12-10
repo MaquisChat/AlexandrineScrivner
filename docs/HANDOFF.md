@@ -27,8 +27,18 @@ screenshot showed part of the active draft behind the header. The complete
 note was saved. The iPad recorder header now uses one line while typing at
 the largest size in the margin layout. The test checks the actual text
 line against the bottom of the strip, using the raw UIKit position because
-the test tool's field frame can be clipped. [Follow-up with the clipped
-draft][focused-mac] · [Latest Mac checks][current-mac]
+the test tool's field frame can be clipped. Both Macs passed all five iPad
+walks after this change, and I reviewed both screenshots with the keyboard
+up. The whole draft is visible in both. [Follow-up with the clipped
+draft][focused-mac] · [Full Mac checks after the layout change][layout-mac]
+
+In that full run, both Macs built the app and passed the other seven iPhone
+walks. In the Settings walk, Intel stayed on the list after the tool tapped
+Settings, and Apple silicon stayed in Settings after the tool tapped Done.
+The screenshots show both missed transitions. The walk now confirms each
+screen change and can repeat a missed tap once. It still checks the location
+setting, opens the session and deletes it at the end. [Full Mac checks after
+the layout change][layout-mac] · [Latest Mac checks][current-mac]
 
 The device checks below still need the owner's trial. The simulator evidence
 leaves a few iPad cases open, including resizing a narrow split window while
@@ -222,6 +232,8 @@ white background. [Full Mac checks][full-mac]
 [full-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48525875829
 
 [focused-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48543698093
+
+[layout-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48548383644
 
 [current-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/workflows/mac.yml?query=branch%3Astage-3
 
