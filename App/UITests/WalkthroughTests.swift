@@ -622,14 +622,16 @@ final class WalkthroughTests: Walk {
 
         let notice = "The video clip could not be saved and is not on the page."
         XCTAssertTrue(eventually { words(element("notice")) == notice }, "the lost clip is reported")
+        let noticeFrame = frame("notice")
+        XCTAssertTrue(!noticeFrame.isEmpty && app.frame.contains(noticeFrame), "the notice is visible in the notebook")
         XCTAssertEqual(recorderState, "stopped")
         XCTAssertFalse(element("camera-tile").exists, "the camera is closed")
         XCTAssertFalse(clipRows(saying: "Video clip").firstMatch.exists, "the missing clip is off the page")
-        XCTAssertFalse(button("new-session").exists, "the owner is still on the notebook page")
+        XCTAssertTrue(close.isHittable, "the owner can close the notebook after reading the notice")
         shot("lost-clip-at-stop-notice")
 
         press(close, "close")
-        XCTAssertTrue(button("new-session").waitForExistence(timeout: 60), "Close returns to the list")
+        XCTAssertTrue(eventually { !close.exists && button("new-session").isHittable }, "Close returns to the list")
         XCTAssertTrue(button("session-row").waitForExistence(timeout: 60), "the stopped session is listed")
         XCTAssertFalse(anything(saying: "Not finished").exists, "the lost clip does not keep the session unfinished")
         shot("lost-clip-at-stop-list")
