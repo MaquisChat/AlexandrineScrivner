@@ -157,11 +157,37 @@ between the tap and that frame belong with the real camera work.
 
 An independent reader challenged all eleven iPad page repairs. The
 [review record][pad-independent-review] says what the code and earlier
-screenshots show and what still needs evidence. The next iPad walk
-checks that five strokes stay in the same open block after Home and
-return, and that the row stays put while an upright edit reaches disk.
+screenshots show and what still needs evidence. In the [focused iPad
+review run][pad-independent-mac], both Macs showed the Home Screen,
+then the same five strokes still in the writing area with recording
+under way. The upright edit stayed where it was after the new stroke
+reached disk on both Macs. The simulator reported the wrong state for
+the app while displaying Home. The walk now saves that screen and
+checks the recording and the five strokes on return.
+
+The broader stage-3 review found an occasional clipped draft with the
+largest text. The app now keeps the draft or caret in sight while the
+owner is typing on an iPad. Growing the handwriting area still leaves
+the page in place.
+
+The two-second wait for later strokes now begins with the first pending
+change. The first stroke and erasures are written at once. A
+failed write leaves the block open for a retry. Stop ends the audio
+and any clip before waiting for the ink, and the notebook stays until
+the drawing can be saved. Strokes that have reached only memory can be
+lost if the app is forced to close during an ongoing storage failure.
+Closing and reopening a notebook in the same run keeps its used ink
+numbers reserved.
+
+If a first drawing reached disk before its picture or row, reopening
+recovers the block at the first stroke's time. The recovered strokes
+keep their times and have no place on the audio. Linux passed 368 Core
+tests. The next Mac run checks all walks, including the recovered first
+drawing, and compiles the app for a device without signing it.
 
 [pad-independent-review]: reviews/2026-12-08/README.md#independent-review-of-the-ipad-page-repairs-10-december-2026
+
+[pad-independent-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48520137741
 
 [video-repeat-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48514985973
 
@@ -215,7 +241,7 @@ return, and that the row stays put while an upright edit reaches disk.
 | Plans, one per stage | `docs/superpowers/plans/` | Stages 2 and 3 lack their execution records |
 | Decisions | `docs/adr/`, `docs/judgment-calls-*.md` | Kept up to 8 December |
 | Session folder format, with a worked example | `format/` | Done |
-| Logic with no screen or hardware (Swift package) | `Core/` | 361 tests pass on Linux |
+| Logic with no screen or hardware (Swift package) | `Core/` | 368 tests pass on Linux |
 | Session checker | `Core/` (`scrivner-check`), `tools/mac-check-session.sh` | Done |
 | The app (SwiftUI, UIKit, PencilKit; project made by XcodeGen) | `App/` | Every screen exists; see below |
 | Stage 0 test app | `spike/` | Written and compiled; never run on a device |
