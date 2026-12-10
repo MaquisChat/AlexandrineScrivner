@@ -26,6 +26,8 @@ final class AppModel: ObservableObject {
     let sessionsRoot: URL
     /// When each session was last shared. Kept beside the sessions folder, never inside a session.
     let exportsFile: URL
+    /// Keeps the numbering for an erased block even after its session screen is closed.
+    private let inkFileNumbers = InkFileNumbers()
 
     init() {
         Trace.begin()
@@ -68,6 +70,9 @@ final class AppModel: ObservableObject {
         if arguments.contains("-uiTestingSeedInk") {
             InkSeed.makeSession(in: sessionsRoot)
         }
+        if arguments.contains("-uiTestingSeedOrphanInk") {
+            InkSeed.makeSession(in: sessionsRoot, drawingOnly: true)
+        }
         #endif
         repairSessionsThatWereCutOff()
         refresh()
@@ -81,16 +86,30 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// A session with audio or video cut off, or one stopped before a clip was checked, is
-    /// finished when the app opens. The list says what was done.
+    /// Checks for interrupted media and handwriting whose files arrived before its row.
     private func repairSessionsThatWereCutOff() {
         for folder in SessionStore.sessions(in: sessionsRoot) {
-            guard let manifest = try? SessionStore.load(folder),
-                  SessionController.needsRepairOnOpen(manifest) else { continue }
+            guard let manifest = try? SessionStore.load(folder) else { continue }
+            let mediaNeedsRepair = SessionController.needsRepairOnOpen(manifest)
+            guard mediaNeedsRepair || InkRepair.hasUnlistedInk(in: folder, manifest: manifest) else { continue }
             // Location is left exactly as the session had it; the setting applies when it is next opened.
-            guard let repaired = try? InkRepair.open(folder, locationOn: true, location: StandInLocation(isOn: false)) else { continue }
-            Trace.note("put right at launch: an unfinished session (\(repaired.notices.count) notices)")
+            guard let repaired = try? InkRepair.open(folder, locationOn: true, location: StandInLocation(isOn: false),
+                                                    inkFileNumbers: inkFileNumbers) else { continue }
+            Trace.note("put right at launch: a session (\(repaired.notices.count) notices)")
             let title = repaired.manifest.displayTitle
+            if !mediaNeedsRepair {
+                guard repaired.notices.contains(where: { notice in
+                    if case .inkRepaired = notice { return true }
+                    return false
+                }) else { continue }
+                let opening = "Some handwriting in “\(title)” was brought back in line with what was saved."
+                let other = repaired.notices.compactMap { notice -> String? in
+                    if case .inkRepaired = notice { return nil }
+                    return notice.text
+                }
+                launchNotes.append(([opening] + other).joined(separator: " "))
+                continue
+            }
             let opening: String
             switch repaired.notices.first {
             case .clipRecovered?:
@@ -199,7 +218,7 @@ final class AppModel: ObservableObject {
         do {
             openSession = try SessionModel.start(in: sessionsRoot, locationOn: locationOnForNewSessions,
                                                  standInLocation: standInLocationIsOn, style: clockStyle,
-                                                 clipBreaksItself: standInCameraBreaks)
+                                                 inkFileNumbers: inkFileNumbers, clipBreaksItself: standInCameraBreaks)
         } catch {
             problem = "The session could not be started. Check that this device has free storage, then try again."
         }
@@ -212,7 +231,7 @@ final class AppModel: ObservableObject {
         do {
             openSession = try SessionModel.open(summary.folder, locationOn: locationOnForNewSessions,
                                                 standInLocation: standInLocationIsOn, style: clockStyle,
-                                                clipBreaksItself: standInCameraBreaks)
+                                                inkFileNumbers: inkFileNumbers, clipBreaksItself: standInCameraBreaks)
         } catch {
             problem = "The session could not be opened. Its recordings are still in its folder, which you can see in the Files app."
         }
@@ -220,8 +239,8 @@ final class AppModel: ObservableObject {
     }
 
     func closeSession() {
+        if let openSession, !openSession.leave() { return }
         Trace.note("closing the session's screen")
-        openSession?.leave()
         openSession = nil
         refresh()
         Trace.note("the list is showing again (\(sessions.count) sessions)")

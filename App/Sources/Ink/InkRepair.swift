@@ -9,7 +9,8 @@ import ScrivnerCore
 enum InkRepair {
     /// Opens a session from its folder. Put handwriting pictures and an interrupted clip's
     /// header in order before the session controller repairs and checksums the files.
-    static func open(_ folder: SessionFolder, locationOn: Bool, location: any LocationProviding) throws -> SessionController {
+    static func open(_ folder: SessionFolder, locationOn: Bool, location: any LocationProviding,
+                     inkFileNumbers: InkFileNumbers = InkFileNumbers()) throws -> SessionController {
         // A session whose record cannot be read is left for the controller to refuse, in its own words.
         if let manifest = try? SessionStore.load(folder), !SessionCheck.isFinished(manifest) {
             redrawPictures(in: folder, manifest: manifest)
@@ -17,8 +18,27 @@ enum InkRepair {
         }
         return try SessionController.open(
             folder, locationOn: locationOn, clock: SystemClock(), audio: StandInAudio(), location: location,
-            ids: RandomIdSource(), audioLength: { StandInAudio.length(of: $0) },
-            clipLength: { StandInVideo.length(of: $0) }, inkStrokes: { InkPicture.found(at: $0) })
+            ids: RandomIdSource(), inkFileNumbers: inkFileNumbers, audioLength: { StandInAudio.length(of: $0) },
+            clipLength: { StandInVideo.length(of: $0) },
+            rebuildInkPicture: { files, began, offset in
+                guard let drawing = InkPicture.drawing(at: folder.url(forRelativePath: files.data)),
+                      let picture = InkPicture.png(of: drawing, at: began, offset: offset) else { return false }
+                do {
+                    try InkPicture.replace([(picture, folder.url(forRelativePath: files.picture))])
+                    return true
+                } catch {
+                    return false
+                }
+            }, inkStrokes: { InkPicture.found(at: $0) })
+    }
+
+    /// A first block may be on disk even when all the files in the saved record have checksums.
+    static func hasUnlistedInk(in folder: SessionFolder, manifest: Manifest) -> Bool {
+        SessionStore.unlistedInk(in: folder, manifest: manifest).contains { files in
+            guard let drawing = InkPicture.found(at: folder.url(forRelativePath: files.data)),
+                  !drawing.isEmpty else { return false }
+            return drawing.allSatisfy { $0.bounds.count == 4 && $0.bounds.allSatisfy(\.isFinite) }
+        }
     }
 
     /// A clip cut off during writing, even just after Stop, may have missed the writer's

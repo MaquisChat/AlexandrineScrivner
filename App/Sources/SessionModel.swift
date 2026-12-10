@@ -99,19 +99,20 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     static func start(in root: URL, locationOn: Bool, standInLocation: Bool, style: ClockStyle,
-                      clipBreaksItself: Bool = false) throws -> SessionModel {
+                      inkFileNumbers: InkFileNumbers, clipBreaksItself: Bool = false) throws -> SessionModel {
         let controller = try SessionController.start(
             title: nil, participants: [], researcher: nil, device: ThisDevice.info, locationOn: locationOn, in: root,
             clock: SystemClock(), audio: StandInAudio(), location: StandInLocation(isOn: standInLocation),
-            ids: RandomIdSource())
+            ids: RandomIdSource(), inkFileNumbers: inkFileNumbers)
         let model = SessionModel(controller: controller, style: style, clipBreaksItself: clipBreaksItself)
         model.isNew = true
         return model
     }
 
     static func open(_ folder: SessionFolder, locationOn: Bool, standInLocation: Bool, style: ClockStyle,
-                     clipBreaksItself: Bool = false) throws -> SessionModel {
-        let controller = try InkRepair.open(folder, locationOn: locationOn, location: StandInLocation(isOn: standInLocation))
+                     inkFileNumbers: InkFileNumbers, clipBreaksItself: Bool = false) throws -> SessionModel {
+        let controller = try InkRepair.open(folder, locationOn: locationOn, location: StandInLocation(isOn: standInLocation),
+                                            inkFileNumbers: inkFileNumbers)
         return SessionModel(controller: controller, style: style, clipBreaksItself: clipBreaksItself)
     }
 
@@ -164,7 +165,7 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     /// Closes the handwriting block that is open, if one is: the layout is about to change.
-    func closeInk() {
+    func closeInk() -> Bool {
         ink.close()
     }
 
@@ -177,16 +178,17 @@ final class SessionModel: ObservableObject, Identifiable {
 
     /// Ends the session and gives every file its checksum. The audio stops, and "Stopped" is
     /// written, at once; a clip that is recording is then finished off, and the session is
-    /// complete when its file is in. Returns true if the clip ending produced a failure notice.
+    /// complete when the clip and any pending handwriting are saved. Returns true if the clip
+    /// ending produced a failure notice.
     func stop() async -> Bool {
         Trace.note("stop: asked (clip in hand: \(clipRequest != nil))")
         draft = ""
-        // What was written by hand is in its files before the session is told to stop.
+        controller.stop(keepingInkOpen: ink.hasPendingWrite)
+        let ending = beginEndingClip(by: .stop)
         ink.close()
-        controller.stop()
         Trace.note("stop: the recorder has stopped (finished: \(controller.isFinished))")
         publish()
-        let clipFailed = await beginEndingClip(by: .stop)?.value ?? false
+        let clipFailed = await ending?.value ?? false
         publish()
         Trace.note("stop: done (finished: \(controller.isFinished), notices: \(controller.notices.count))")
         return clipFailed
@@ -244,7 +246,7 @@ final class SessionModel: ObservableObject, Identifiable {
 
     private func startClip() {
         // A clip closes the handwriting block that is open; what follows begins a new one.
-        ink.close()
+        guard ink.close() else { return }
         guard let request = controller.prepareClip() else { return }
         let asked = ProcessInfo.processInfo.systemUptime
         let camera = StandInVideo(breaksItself: clipBreaksItself)
@@ -382,7 +384,7 @@ final class SessionModel: ObservableObject, Identifiable {
 
     func takePhoto() {
         // A photo closes the handwriting block that is open; what follows begins a new one.
-        ink.close()
+        guard ink.close() else { return }
         let request = controller.preparePhoto(fileExtension: StandInCamera.fileExtension)
         do {
             try StandInCamera.capture(request, style: style)
@@ -415,8 +417,8 @@ final class SessionModel: ObservableObject, Identifiable {
     }
 
     /// The screen is going away: save what is pending and stop the clock.
-    func leave() {
-        ink.close()
+    func leave() -> Bool {
+        guard ink.close() else { return false }
         controller.finishNote()
         controller.saveIfNeeded()
         timer?.invalidate()
@@ -427,12 +429,13 @@ final class SessionModel: ObservableObject, Identifiable {
         backgroundObserver = nil
         // Whatever happened, the screen is not left awake behind a session that has gone.
         UIApplication.shared.isIdleTimerDisabled = false
+        return true
     }
 
     // MARK: - Inside
 
     private func tick() {
-        // First, and whatever the recorder is doing: handwriting waits at most two seconds to be written.
+        // Close a saved handwriting block once the last stroke has been lifted.
         ink.tick()
         controller.saveIfNeeded()
         // While interrupted, keep trying: the system does not always say when the microphone is free again.

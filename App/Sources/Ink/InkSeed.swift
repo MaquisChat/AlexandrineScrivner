@@ -9,45 +9,53 @@ import UIKit
 /// a session with some in it. Simulator builds only: on a real iPhone or iPad there is nothing here.
 @MainActor
 enum InkSeed {
-    /// Makes one finished session under `root`: a note, a handwriting block of three strokes, and
-    /// another note. It goes through the session controller the way the app does when the owner
-    /// writes, so what it leaves is a session folder like any other. If a step fails, the folder
-    /// is removed and a line in the trace says why.
-    static func makeSession(in root: URL) {
+    /// Makes a session for a walk. With `drawingOnly`, the first drawing reaches disk before the
+    /// app has written a picture or listed the block. A failed setup leaves no session behind.
+    static func makeSession(in root: URL, drawingOnly: Bool = false) {
         let clock = SystemClock()
+        let title = drawingOnly ? "Handwriting saved before its page" : "Seeded handwriting"
         let controller: SessionController
         do {
             controller = try SessionController.start(
-                title: "Seeded handwriting", participants: [], researcher: nil, device: ThisDevice.info, locationOn: false,
+                title: title, participants: [], researcher: nil, device: ThisDevice.info, locationOn: false,
                 in: root, clock: clock, audio: StandInAudio(), location: StandInLocation(isOn: false), ids: RandomIdSource())
         } catch {
             Trace.note("seeded ink: no session was made, because one could not be started")
             return
         }
-        if let failure = fill(controller, clock: clock) {
+        if let failure = fill(controller, clock: clock, drawingOnly: drawingOnly) {
             // Nothing half made is left where the list, or the checker, would find it.
             try? FileManager.default.removeItem(at: controller.folder.url)
             Trace.note("seeded ink: no session was left, because " + failure)
         } else {
-            Trace.note("seeded ink: made a finished session with one handwriting block (\(controller.notices.count) notices)")
+            Trace.note(drawingOnly ? "seeded ink: saved only the drawing" : "seeded ink: saved a finished block")
         }
     }
 
     /// Writes the notes and the block, then stops the session. Nil when all of it worked;
     /// otherwise what did not, in a few words.
-    private static func fill(_ controller: SessionController, clock: SystemClock) -> String? {
+    private static func fill(_ controller: SessionController, clock: SystemClock, drawingOnly: Bool) -> String? {
         controller.typing("Before the handwriting")
         controller.finishNote()
+        if drawingOnly { controller.stop() }
 
-        // Each stroke below begins at a moment in the second just gone. That second has to lie
-        // inside the session, after the note above, for the strokes to have their own places on
-        // the audio. This runs once, as the app opens, in the simulator only.
+        // Give the strokes their own times after the note. In the drawing-only case they come
+        // after Stop. This runs once, as the app opens, in the simulator only.
         Thread.sleep(forTimeInterval: 0.8)
         let drawing = threeStrokes(madeBy: Date())
         let strokes = InkPicture.found(in: drawing)
 
         // From here to the block's closing: what InkModel does when it writes a block, in the same order.
         let files = controller.prepareInk()
+        if drawingOnly {
+            do {
+                let data = controller.folder.url(forRelativePath: files.data)
+                try InkPicture.replace([(drawing.dataRepresentation(), data)])
+                return nil
+            } catch {
+                return "the drawing file could not be put in place"
+            }
+        }
         let now = clock.now()
         guard let began = strokes.map(\.at).min(),
               let picture = InkPicture.png(of: drawing, at: began, offset: now.utcOffset) else {

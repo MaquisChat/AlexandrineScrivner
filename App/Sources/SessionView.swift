@@ -180,7 +180,7 @@ struct SessionView: View {
             switchLayout: {
                 // A handwriting block is as wide as the page it was begun on, and the two layouts'
                 // pages differ: what is being written is closed, and goes on the page, first.
-                session.closeInk()
+                guard session.closeInk() else { return }
                 // The other layout has its own field; carry the keyboard over to it.
                 focus.handOver = focus.isWriting
                 layout = (layout == "plain") ? "margin" : "plain"
@@ -202,7 +202,7 @@ struct SessionView: View {
                 guard tool != session.ink.tool else { return }
                 // When the canvas replaces the note field, UIKit takes its keyboard down.
                 session.choose(tool)
-                if !tool.draws {
+                if !tool.draws, session.ink.tool == tool {
                     focus.ask()
                 }
             })

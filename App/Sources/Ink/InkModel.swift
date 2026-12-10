@@ -14,9 +14,8 @@ enum WritingTool: String, CaseIterable {
 /// The handwriting block being written or changed, between the canvas and the session.
 ///
 /// The canvas tells it whenever the drawing changes. It writes the block's two files (the picture
-/// and the drawing data) and then tells the session which strokes they hold: at once when
-/// something was erased, and otherwise at most every two seconds. The session is never told
-/// about a stroke that is not already in the files.
+/// and the drawing data) and then tells the session which strokes they hold. The first stroke
+/// and erasures are written at once. Other changes are grouped for up to two seconds.
 @MainActor
 final class InkModel: ObservableObject {
     struct CouldNotWrite: Error {}
@@ -49,7 +48,8 @@ final class InkModel: ObservableObject {
     /// Called after the session has been told something, so that the page is drawn again.
     private let sessionChanged: () -> Void
     private var needsWriting = false
-    private var lastWrite: TimeInterval = -.infinity
+    private var scheduledWrite: Task<Void, Never>?
+    private var closeWhenSaved = false
     /// The times of the strokes a block already had when it was opened to be changed. A stroke
     /// with one of these times was not made now, and gets no place on the audio from now.
     private var hadWhenOpened = Set<Int64>()
@@ -85,14 +85,14 @@ final class InkModel: ObservableObject {
     /// that are about to be.
     var hasBlock: Bool { controller.openInkFiles != nil || strokeCount > 0 }
 
+    var hasPendingWrite: Bool { needsWriting }
+
     // MARK: - What the owner does
 
     /// Chooses a tool. Going back to the keyboard closes the block being written.
     func choose(_ new: WritingTool) {
         guard offersHandwriting, new != tool else { return }
-        if !new.draws {
-            close()
-        }
+        if !new.draws, !close() { return }
         // Whatever the tool put down was doing, it is not doing it now.
         stroke(underWay: false)
         tool = new
@@ -126,10 +126,12 @@ final class InkModel: ObservableObject {
             Trace.note("ink: a stroke whose own time is \(Trace.clock(ms: stroke.at.millisecondsSince1970)), lasting \(lasted) ms, box \(stroke.bounds)")
         }
         #endif
-        // Something was erased: what is on disk must not go on showing it.
         let still = Set(after.map(\.at.millisecondsSince1970))
-        if before.contains(where: { !still.contains($0.at.millisecondsSince1970) }) {
+        let erased = before.contains { !still.contains($0.at.millisecondsSince1970) }
+        if erased || controller.openInkFiles == nil {
             write()
+        } else {
+            scheduleWrite()
         }
         // A new block that has reached its greatest height is closed, and a fresh area stands in
         // its place for what comes next. A block being changed stays open until the owner is done.
@@ -139,7 +141,7 @@ final class InkModel: ObservableObject {
         // time, so erasing enough to make room takes the closing back.
         let full = changingId == nil && InkArea.isFull(height: height, inkBottom: inkBottom)
         closeWhenLifted = full && strokeUnderWay
-        if full, !strokeUnderWay {
+        if full, !strokeUnderWay, !closeWhenSaved {
             Trace.note("ink: the area is full, so the block is closed")
             close()
         }
@@ -147,16 +149,17 @@ final class InkModel: ObservableObject {
 
     /// Once a second, from the session's own timer.
     func tick() {
+        guard !strokeUnderWay, ProcessInfo.processInfo.systemUptime - liftedAt >= 1 else { return }
+        if closeWhenSaved {
+            if !needsWriting { finishClose() }
+            return
+        }
         // A full area that was waiting for a stroke to be lifted is closed here if the canvas has
         // said nothing more for a second after the lift. (It usually does say more, the lifted
         // stroke itself, and the block is then closed above with that stroke in it.)
-        if closeWhenLifted, !strokeUnderWay, ProcessInfo.processInfo.systemUptime - liftedAt >= 1 {
+        if closeWhenLifted {
             Trace.note("ink: the area is full and the hand has lifted, so the block is closed")
             close()
-            return
-        }
-        if needsWriting, ProcessInfo.processInfo.systemUptime - lastWrite >= 2 {
-            write()
         }
     }
 
@@ -167,9 +170,19 @@ final class InkModel: ObservableObject {
         }
     }
 
-    /// Closes the block: by Done, by going back to the keyboard, by a photo, a clip or Stop.
-    func close() {
+    /// Closes the block if its files can be saved. Keeps the drawing open for a retry otherwise.
+    @discardableResult
+    func close() -> Bool {
         flush()
+        guard !needsWriting else {
+            closeWhenSaved = true
+            return false
+        }
+        finishClose()
+        return true
+    }
+
+    private func finishClose() {
         controller.closeInk()
         drawing = PKDrawing()
         loaded += 1
@@ -178,6 +191,7 @@ final class InkModel: ObservableObject {
         matchedOnDisk = nil
         hadWhenOpened = []
         needsWriting = false
+        closeWhenSaved = false
         // The canvas is emptied: whatever was under way on it is not part of what comes next.
         closeWhenLifted = false
         stroke(underWay: false)
@@ -189,7 +203,7 @@ final class InkModel: ObservableObject {
     /// Opens a block that is on the page, to be changed. False if it could not be opened.
     @discardableResult
     func open(id: String) -> Bool {
-        close()
+        guard close() else { return false }
         guard let files = controller.reopenInk(id: id),
               let saved = InkPicture.drawing(at: controller.folder.url(forRelativePath: files.data)) else {
             controller.closeInk()
@@ -215,6 +229,18 @@ final class InkModel: ObservableObject {
 
     // MARK: - Inside
 
+    /// Start the two-second wait with the first pending change. Further strokes do not move it.
+    private func scheduleWrite() {
+        guard scheduledWrite == nil else { return }
+        let deadline = ContinuousClock.now + .seconds(2)
+        scheduledWrite = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard !Task.isCancelled, let self else { return }
+            self.scheduledWrite = nil
+            self.flush()
+        }
+    }
+
     /// The block that is open, as the session lists it. Nil until it has a stroke.
     private var listed: (at: Instant, utcOffset: UTCOffset, strokes: [InkStroke])? {
         guard let id = controller.openInkId else { return nil }
@@ -228,6 +254,8 @@ final class InkModel: ObservableObject {
 
     /// Writes the block's two files, then tells the session what they hold.
     private func write() {
+        scheduledWrite?.cancel()
+        scheduledWrite = nil
         let strokes = InkPicture.found(in: drawing)
         if controller.openInkFiles == nil {
             // Nothing is made, and no name is used up, until there is a stroke.
@@ -237,7 +265,10 @@ final class InkModel: ObservableObject {
             }
             controller.prepareInk()
         }
-        guard let files = controller.openInkFiles else { return }
+        guard let files = controller.openInkFiles else {
+            couldNotWrite("no files could be prepared")
+            return
+        }
         let now = clock.now()
         let block = listed
         let began = block?.at ?? strokes.map(\.at).min() ?? now.wall
@@ -246,8 +277,10 @@ final class InkModel: ObservableObject {
             return
         }
         do {
+            let data = controller.folder.url(forRelativePath: files.data)
+            try FileManager.default.createDirectory(at: data.deletingLastPathComponent(), withIntermediateDirectories: true)
             // Both are made ready before either is put in place: the drawing data first, then the picture.
-            try InkPicture.replace([(drawing.dataRepresentation(), controller.folder.url(forRelativePath: files.data)),
+            try InkPicture.replace([(drawing.dataRepresentation(), data),
                                     (picture, controller.folder.url(forRelativePath: files.picture))])
         } catch {
             couldNotWrite("the files could not be put in place")
@@ -259,7 +292,6 @@ final class InkModel: ObservableObject {
         }
         controller.inkWritten(marks, endedAt: strokes.compactMap(\.ended).max())
         needsWriting = false
-        lastWrite = ProcessInfo.processInfo.systemUptime
         #if targetEnvironment(simulator)
         // For the walkthrough: can what was just written be read back and paired with the list?
         let reread = InkPicture.found(at: controller.folder.url(forRelativePath: files.data)) ?? []
@@ -273,7 +305,7 @@ final class InkModel: ObservableObject {
     private func couldNotWrite(_ why: String) {
         Trace.note("ink: not written, " + why)
         controller.inkCouldNotBeWritten()
-        lastWrite = ProcessInfo.processInfo.systemUptime
+        scheduleWrite()
         sessionChanged()
     }
 }
