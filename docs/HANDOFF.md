@@ -74,7 +74,7 @@ Both Macs passed the required folder and media checks.
 The iPad walks now use positions to tell what is in view. Page drags
 begin in a visible part of the chosen row, and the checks still ask
 whether the controls can be reached. The typing trace was removed
-after verification. The next Mac run checks all four iPad walks.
+after verification.
 The largest draft is partly clipped by the header in some screenshots
 while the keyboard is up. Check that in the full stage-3 review.
 
@@ -99,6 +99,39 @@ give up its keyboard as the canvas takes its place. The black-screen
 check allows the system overlay to fade and keeps the actual image if
 it still fails. Xcode skips the extra diagnostic collection. The walks
 still keep their screenshots and their own trace.
+
+Both walks passed on both Macs in the [focused repeat][pad-followup-mac].
+I looked at the screenshots and checked that the keyboard shortcut was
+used on both machines. The pen opened the writing area, the page stayed
+in place during three strokes, and the saved handwriting was readable
+after Stop. Both Macs passed the required folder and media checks. The
+two walks finished without splitting the longer one or caching room
+between strokes. The short pen trace was removed after the repeat.
+
+The video changes distinguish a clip cut off while audio was paused or
+stopped from a recording that was cut off. If Stop had already been
+pressed, reopening finishes the session, keeps any usable part of the
+clip, and updates the folder name. If a clip fails while Stop is saving
+it, the notebook stays open so the owner can read the notice. The
+camera view and the plain page show when video has no sound. The
+player has its own privacy cover when the app leaves the front.
+
+Both dates inside a stand-in movie now match the time on the page,
+including after recovery. The Mac checker reads the saved pieces of a
+cut-off movie to measure its length, including one that was still saving
+at Stop. Linux passed 361 Core tests and the checker passed the worked
+example with media tags enabled. The next phone run checks the video
+walks, including a deliberately lost clip at Stop, and reads the saved
+files. The video checklist now puts the checks that need recording
+before Stop, and the Mac guide names `stage-3`.
+
+The old review claim that no Mac had read a saved clip is out of date.
+Earlier runs on both Macs read the media and exposed the late movie date.
+The stand-in stamps the time and place when Video is tapped. The questions
+about stamping the real camera's first frame and switching location off
+between the tap and that frame belong with the real camera work.
+
+[pad-followup-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48502246939
 
 [pad-position-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48464854451
 
@@ -146,7 +179,7 @@ still keep their screenshots and their own trace.
 | Plans, one per stage | `docs/superpowers/plans/` | Stages 2 and 3 lack their execution records |
 | Decisions | `docs/adr/`, `docs/judgment-calls-*.md` | Kept up to 8 December |
 | Session folder format, with a worked example | `format/` | Done |
-| Logic with no screen or hardware (Swift package) | `Core/` | 349 tests pass on Linux |
+| Logic with no screen or hardware (Swift package) | `Core/` | 361 tests pass on Linux |
 | Session checker | `Core/` (`scrivner-check`), `tools/mac-check-session.sh` | Done |
 | The app (SwiftUI, UIKit, PencilKit; project made by XcodeGen) | `App/` | Every screen exists; see below |
 | Stage 0 test app | `spike/` | Written and compiled; never run on a device |

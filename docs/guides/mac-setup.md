@@ -42,7 +42,7 @@ Do this for the iPhone, then again for the iPad. Xcode has to see the device bef
 The builds have to run on your Mac, so Claude needs to be working there.
 
 1. Open the Claude app on the Mac and start a Claude Code session.
-2. Ask Claude to download this project from GitHub (`MaquisChat/AlexandrineScrivner`) into a folder on the Mac and to switch to the branch named `stage-1b`. That branch holds everything built so far: the test app, the session checker and the notebook app.
+2. Ask Claude to download this project from GitHub (`MaquisChat/AlexandrineScrivner`) into a folder on the Mac and to switch to the branch named `stage-3`. That branch holds the test app, the session checker and the notebook app with video clips and iPad handwriting.
 3. Ask Claude to carry on with the plan in `docs/superpowers/plans/`.
 
 From here Claude runs the builds. The remaining sections are things it will ask you to do at the right moment. Section 8 comes up first, then section 6, then section 7.
