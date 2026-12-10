@@ -7,7 +7,7 @@ then `docs/reviews/2026-12-08/README.md`, then the design in
 
 ## Takeover status, 10 December 2026
 
-The latest [Mac checks run][latest-mac] finished at `9105d36`. Its logs and
+The [Mac run before the checker change][latest-mac] finished at `9105d36`. Its logs and
 screenshots were read through the Personal GitHub connection.
 
 - All seven phone walks passed on both Macs, including the handwriting
@@ -29,10 +29,24 @@ Linux checker still reads the header length. The 349 Core tests passed on
 Linux, the app and tests passed the syntax check, and the checker passed on
 the worked example with media tags enabled.
 
-GitHub access was restored on 10 December. The first hosted Mac check of the
-change runs `test6ClosedDuringAClip` and `test7InkOnThePhone`. Read that run
-and look at its screenshots before moving on to the iPad failure. The
-remaining work is pending.
+GitHub access was restored on 10 December. The [first hosted run of the
+checker change][checker-mac] runs the two phone walks for clip recovery and
+handwriting. On the Apple-silicon Mac, both walks and the required media
+checks passed. The screenshots show the recovered clip at six seconds and
+the saved handwriting in both layouts. The video itself lasts 6.008 seconds,
+matching the session. Both walks passed on the Intel Mac too. The recovered
+movie lasted 15.020 seconds, matching the session and the screenshot.
+The Intel media check failed because the movie header's creation time
+was about three seconds later than the time in the session and Apple's
+creation-date tag. This is the slow-start timing finding in the video
+review. The length check no longer reports a discrepancy. The screenshots
+from both Macs were checked.
+
+The next item is the iPad walk at the largest text size in dark appearance.
+The last full run shows a saved note with missing letters. Where the
+letters were lost is still open.
+
+[checker-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48440584690
 
 [latest-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48359251637
 
@@ -127,7 +141,7 @@ Using the hosted Mac:
 - In the simulator the app writes a trace file (`App/Sources/Trace.swift`);
   the script prints it into the log when a walk fails.
 
-## The last Mac run (commit dd748a4, every walk asked for)
+## An earlier full Mac run (commit dd748a4)
 
 - **iPad suite:** `testPad0AStrokeDoesNotMoveThePage`, `testPad1WritingByHand`
   and `testPad2ClosedWhileWriting` passed (349 s, 573 s, 274 s). That is the
