@@ -22,13 +22,13 @@ The real camera and its live picture in the tile; real clip sound through the on
 - A clip's item is listed while it records. For a clip, a file that is there but empty counts as not there.
 - Opening a finished session only to read it still changes nothing.
 - Raw error text is never shown. Notices are sentences, and Core chooses them.
-- Work on branch `stage-2`, cut from `stage-1b`.
+- Stage 2 began on `stage-2`, cut from `stage-1b`. The repairs recorded below are on `stage-3`.
 
 ## How this stage is tested
 
 Core is test-first on Linux (`swift test --package-path Core`; 215 tests before this plan).
 
-App code is compiled and walked through on the hosted Macs. A commit whose message has a line `Walks: <test names>` runs only those walks on the faster Mac and reports in a few minutes; without that line everything runs on both Macs (the Intel one has an older Xcode and is slower). Each App task iterates with `Walks:` and then ends with one full push, which both Macs must pass. After every round the screenshots are read out of the log and looked at, and the report of what is inside the media files is read: every line about a `video/` file is cleared before going on.
+GitHub's Mac checks request both the Intel and Apple-silicon Macs for each run. A `Walks: <test names>` line in the newest commit selects only those simulator walks and skips the separate compile checks. A full run without the line includes the compile checks and all walks. The wait for a Mac and the time on it vary. Wait for the run to finish before pushing again, because a new push cancels the run on that branch. Look at the screenshots and read the session and media checks for the files the app saved.
 
 ## Review Focus
 
@@ -55,39 +55,39 @@ Each was decided without asking, on the owner's standing instruction to proceed.
 
 ## Requirements
 
-`V` numbers are from the readers' list for this stage (kept with the session's working notes).
+The `V` numbers identify the video requirements in this plan.
 
-| Requirement | Where |
-|---|---|
-| V1 Video button, both states, both layouts | Task 4 |
-| V2 the tile; V3 dragging, typing carries on | Task 4 |
-| V4 "with video" and the "recording" row | Tasks 1, 3, 4 |
-| V5 the clip item; V6 the lifecycle | Tasks 2, 3 |
-| V7 audio untouched by a clip (bookkeeping) | Task 3; the audible half is stage 1c |
-| V8 silent clip while paused; V9 clips while paused or after Stop | Tasks 1, 3, 4, 6 |
-| V10 pause during a clip | Tasks 3, 4 (what the screen says); silencing real sound is stage 1c |
-| V11 ends on leaving the front; V13 not restarted; V14 the page says why | Tasks 1, 3, 5 |
-| V12 ends on lock | Core and wording in Tasks 1, 3; sending it is stage 1c |
-| V15 Stop ends a clip first; V16 finished means no open clip | Tasks 1, 3, 4 |
-| V17 closed mid-clip | Tasks 2, 3, 5 |
-| V18 no rename under a clip; V19 file names, nothing left unlisted | Task 3 |
-| V20 a photo during a clip | Tasks 3, 4 |
-| V21 a clip's place | Task 3 |
-| V22 what the file carries; V23 no Live Photo identifier; V24 the checker agrees | Tasks 4, 6 |
-| V25 real video settings | stage 1c |
-| V26 the file's own length wins | Tasks 2, 3 |
-| V27, V28 clip rows in both layouts; V29 notes.md | Tasks 1, 4 |
-| V30 Hide during a clip; V32 layout switch during a clip | Task 4 |
-| V31 kept awake, and released | Task 5 |
-| V33 a clip on a finished session | Task 3 |
-| V34 clip counts and wording; V36 the trial line | Tasks 4, 5 |
-| V35 where clips live | Task 4 (the stand-in writes only where Core says; the checker reports no unlisted file) |
-| V37 one owner of the microphone; V38 the real camera | stage 1c |
-| V39 labels, identifiers, dark, largest text | Tasks 4, 5 |
-| V40 the walks | Tasks 4, 5 |
-| V41 a clip that cannot start, or breaks | Tasks 3, 5 |
-| V42 the owner's checklist | Task 6 |
-| V43 the format changes together | Task 1 |
+| Number | Requirement | Where |
+|---|---|---|
+| V1 | The Video button starts and stops a clip in both layouts. Its label changes with its state. | Task 4 |
+| V2–V3 | Show a movable camera tile during a clip and keep the note field usable for typing. | Task 4 |
+| V4 | Show “with video” when clip sound is live and show a recording row while the clip is open. | Tasks 1, 3 and 4 |
+| V5–V6 | Put each clip on the page at its start time and record its file, sound, length and reason for ending. Handle start, finish and failure through the same clip lifecycle. | Tasks 2 and 3 |
+| V7 | Keep session audio running independently of the clip. | Task 3 checks the recording state. Listening for gaps is part of stage 1c. |
+| V8–V9 | Allow clips while paused or after Stop. A clip started while the session audio is idle is silent. | Tasks 1, 3, 4 and 6 |
+| V10 | A pause during a clip leaves the clip running and shows “Video without sound”. | Tasks 3 and 4 cover the screen. Silencing the real clip is part of stage 1c. |
+| V11, V13–V14 | End the clip when the app goes into the background, leave it stopped on return and put the reason on the page. | Tasks 1, 3 and 5 |
+| V12 | End the clip when the screen locks and record the reason. | Tasks 1 and 3 cover the end reason and wording. Sending the lock event is part of stage 1c. |
+| V15–V16 | Stop the session audio at once when Stop is confirmed. Finish the open clip before marking the session complete. | Tasks 1, 3 and 4 |
+| V17 | On reopening after the app was closed mid-clip, keep the video that reached disk and tell the owner what was recovered or lost. | Tasks 2, 3 and 5 |
+| V18–V19 | Wait until the writer is done before renaming the folder. Use a free numbered filename and list each successfully saved clip. | Task 3 |
+| V20 | Allow a photo to be taken during a clip. | Tasks 3 and 4 |
+| V21 | Stamp the clip's place when location is enabled and a location fix is available. | Task 3 |
+| V22–V24 | Put the clip time, device make and model in the saved movie. Add a location stamp only when available and enabled. Leave out the Live Photo identifier. Check the saved media against the session record. | Tasks 4 and 6 |
+| V25 | Set the real camera's resolution and orientation. | Stage 1c |
+| V26 | Use the saved video's own length when it can be read. | Tasks 2 and 3 |
+| V27–V29 | Show clip rows in both layouts and write a line for each clip in `notes.md`. | Tasks 1 and 4 |
+| V30, V32 | A clip keeps running when the notebook is hidden and when the layout changes. Hide also covers the tile. | Task 4 |
+| V31 | Keep the screen awake during a clip and release it when the clip ends. | Task 5 |
+| V33 | Return a stopped session to complete once its new clip is saved. | Task 3 |
+| V34, V36 | Show the clip count and use wording that names video. The trial banner says the clip is a stand-in. | Tasks 4 and 5 |
+| V35 | Keep clips in the session's `video/` folder. The writer uses the path it is given, and the checker reports unlisted files. | Tasks 4 and 6 |
+| V37–V38 | Keep one owner of the microphone and connect the real camera. | Stage 1c |
+| V39 | Label and identify the controls, and keep them usable in dark appearance at the largest text size. | Tasks 4 and 5 |
+| V40 | Cover recording, playback, ending and recovery in simulator walks. | Tasks 4 and 5 |
+| V41 | Tell the owner when a clip fails to start or breaks, and keep any video that was saved. | Tasks 3 and 5 |
+| V42 | Give the owner a checklist for the real-device trial. | Task 6 |
+| V43 | Keep the schema, checker, documentation and sample in step with the format. | Task 1 |
 
 ---
 
@@ -225,7 +225,7 @@ Each was decided without asking, on the owner's standing instruction to proceed.
 **Interfaces:**
 - Consumes: Task 3.
 - Produces: `final class StandInVideo` with
-  - `func start(_ request: ClipRequest, style: ClockStyle) throws` Creates the file and begins writing at once, straight after `prepareClip`, so the file's own header time is within a second of the clip's time.
+  - `func start(_ request: ClipRequest, style: ClockStyle) throws` creates the file and begins writing after `prepareClip`. The stand-in uses the request's time even if starting the writer takes longer.
   - `func finish() async throws -> Int?` Completes the file; the length written, in milliseconds. Throws if the writer did not complete. Calling it a second time is refused by the caller's guard, never passed to the writer.
   - `var onStopped: (() -> Void)?` Called on the main actor if a frame cannot be written, or, with `-uiTestingClipBreaks`, two seconds after the start.
   - `static func length(of url: URL) -> Int?`
@@ -257,7 +257,7 @@ Each was decided without asking, on the owner's standing instruction to proceed.
   9. Double-tap `video`. Expect: no tile; label "Record video"; exactly the one `clip-row` so far, whose label contains neither "recording" nor "no sound" and whose value matches `^[0-9]+:[0-9]{2}$`; no notice; the note field still has the keyboard and reads the same. Screenshot `clip-finished-plain`. Switch layout back; screenshot `clip-finished-margin`.
   10. Press `pause-resume` (pause). Press `video`, wait until the tile's label shows at least 0:02, press `video`. Expect a second `clip-row` whose label contains "no sound". Resume.
   11. (Replaced in Task 5.) `stopSession()`. The list's first row says "2 clips" and does not say "Not finished".
-- [ ] **Step 2: Syntax-check every App file; push with `Walks: test5AClip`; read the log; fix until the run ends `WALKTHROUGH OK` with `SESSION CHECK OK`.** Read the report of what is inside the media files and clear every line about a `video/` file. If the file's own header time proves to be stamped when the file is finished and not when it is begun, the stand-in rewrites the header's creation times after `finish()`; record that a cut-off clip will then fail the media check, and why.
+- [ ] **Step 2: Syntax-check every App file and run `Walks: test5AClip`.** Look for `WALKTHROUGH OK` and `SESSION CHECK OK`. Read and resolve any checker finding about a clip's file. The execution record below explains how the stand-in and recovery make the movie header agree with the time on the page before its checksum is taken.
 - [ ] **Step 3: Look at the five screenshots against the mockup; fix what is off.**
 - [ ] **Step 4: Push once without a `Walks:` line; both Macs must end `RESULT: OK` and `WALKTHROUGH OK`; fix until they do.**
 - [ ] **Step 5: Commit.** `feat(app): video clips with a stand-in camera, the floating tile and clip rows`
@@ -302,7 +302,7 @@ Each was decided without asking, on the owner's standing instruction to proceed.
 
 - [ ] **Step 1:** In `tools/mac-walkthrough.sh` the report of what is inside the media files stays for information where it concerns `audio/` (the stand-in recorder). The run now fails: if ExifTool cannot be fetched; if a line `PROBLEM  media tags` appears, or "Media tags were not checked" for any session; if any PROBLEM or warning line has a subject beginning `video/` or `photos/`; or if a run that included `test5AClip` leaves no `video/*.mov` in the folders copied out. The last line gains the number of photos and clips looked inside.
 - [ ] **Step 2:** The documents, in plain language. The decision record says how a clip begins and ends and why (the rulings above, the format's new line, what "finished" means). The judgment calls file lists every decision made without asking in this stage, with the three most worth the owner's eye at the top. The checklist is what the owner does on the iPhone once the real camera is in: shoot a clip while typing; take a photo during a clip; pause during a clip and listen to the clip afterwards; hide and return; leave the app mid-clip; lock mid-clip; force-quit mid-clip, reopen and play the clip; pause, then a clip; start a clip and leave the phone untouched past its auto-lock time (the screen stays on), then end the clip and wait again (it dims and locks); play a clip while recording and listen to the session audio across that moment; stop with a clip running; share; run the checker; import into the workbench and compare with the page. The README and the guide say that clips are stand-ins too.
-- [ ] **Step 3: A full run on both Macs** (no `Walks:` line). Both must end `WALKTHROUGH OK`, with `SESSION CHECK OK` for three session folders, one of them the recovered one. Fix and repeat until both pass. Look at every screenshot once more.
+- [ ] **Step 3: A full run on both Macs** (no `Walks:` line). Both must end `WALKTHROUGH OK`, with `SESSION CHECK OK` for all saved session folders, including the recovered one. Fix and repeat until both pass. Look at every screenshot once more.
 - [ ] **Step 4: Commit and push.** `ci: a fault inside a photo or clip the app wrote fails the run; stage 2 documents`
 
 ---
@@ -321,3 +321,20 @@ Added to the list in the stage 1a and 1b plans:
 - Remove `StandInVideo` and `-uiTestingClipBreaks` with the other stand-ins, and only then change `Trial.line`.
 - Reading every file through at Stop is on the main thread; a real clip is hundreds of megabytes. Move it off before real clips exist.
 - The owner's checklist in `docs/guides/device-checklist-stage-2.md`.
+
+## Execution record
+
+The stand-in video work landed on `stage-2`. The video review and follow-up repairs landed on `stage-3`, where video also runs alongside iPad handwriting. A clip cut off while the audio was paused or stopped gets a video notice of its own. Stop keeps the notebook open when a clip was lost, so the owner can read the notice. Both layouts show when a clip has no live sound, and the player covers its picture when the app becomes inactive.
+
+The stand-in stamps the time when Video is tapped. The native QuickTime movie header now uses that same time, including on recovery, before the file gets its checksum. On a Mac the checker measures the interrupted video across the saved fragments. The Linux checker reads the length in the header.
+
+## How it was checked
+
+- The first focused run passed the list, whole-session, recording and interruption walks on both Macs (`test1ListSettingsAndDeleting`, `test3AWholeSession`, `test5AClip` and `test6ClosedDuringAClip`). The screenshots showed the sound status and the recovered clip. `test8LostClipAtStop` reached the visible notice on both Macs, but its assertion also found the sessions list behind the notebook. The test now checks the visible notice and waits for Close to return to the list. [First phone run][video-first]
+- A separate read of the saved movies checked seven files from each Mac. The native and Apple creation dates agreed with the session time to the second, each video length matched to the millisecond, and all fourteen checksums matched. The recovered Intel clip lasted 2.115 seconds. The header described the first 1.007 seconds, and one later fragment contained the rest. The stopped session in the lost-clip walk had no listed or saved movie. [Saved files from the first phone run][video-first]
+- The focused repeat passed `test5AClip`, `test6ClosedDuringAClip` and `test8LostClipAtStop` on both Macs, along with the required checks on the saved folders, photos and clips. Screenshots from both Macs showed the lost-clip notice in the stopped notebook and the finished session in the list after Close. [Focused phone repeat][video-repeat]
+- The full Mac workflow at `fca30de` ran without a `Walks:` filter. All eight iPhone walks and the required checks of the saved session folders, photos and movies passed on both Macs. The app also compiled for a device without signing. The owner's device trial still needs to check the real capture hardware and the system's picture of the player in the app switcher. [Full Mac run][video-full]
+
+[video-first]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48509188314
+[video-repeat]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48514985973
+[video-full]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48525875829

@@ -81,7 +81,7 @@ Two readers attacked this plan before the app was built on it: one on Core and t
 
 ## Requirements
 
-`K` numbers are from the readers' list for this stage (kept with the session's working notes).
+The `K` numbers identify the requirements for this stage. This table is the reference for them.
 
 | Requirement | Where |
 |---|---|
@@ -96,7 +96,7 @@ Two readers attacked this plan before the app was built on it: one on Core and t
 | K10 drawing does not scroll; page still scrolls | Task 4 (proof), Task 5 |
 | K11, K12, K13 how a block begins, grows, closes | Tasks 1, 2, 5 |
 | K14, K15, K16 per-stroke times, across a pause, never past the audio | Tasks 1, 2 |
-| K17 two files, one number, never reused | Task 2 |
+| K17 two files with one number, never reused in the same run of the app | Task 2 |
 | K18, K19 the picture; the data | Tasks 4, 5 |
 | K20 saved as it happens | Tasks 2, 5 |
 | K21, K22 Stop; ink after Stop | Task 2 |
@@ -281,3 +281,26 @@ Nothing else in the App is built until this passes on a hosted Mac. If a one-fin
 - A handwriting block cannot be deleted except by erasing all of it.
 - The workbench still takes ink pictures as field photos (design spec 6.4).
 - Very long sessions with many blocks: every picture on the page is decoded as it comes into view; a cache is there for photos and is reused, but has not been measured with ink.
+
+## Execution record
+
+The checkboxes above preserve the original plan. This record draws on the code, test results and screenshots that were reviewed.
+
+- **Tasks 1 and 2.** The Core tests cover stroke times and positions on the audio, how blocks open and close, saving erased strokes, and reopening what reached disk. The later fixes in `fca30de` also cover the wait before saving later strokes, staying on the notebook after a failed ink write at Stop, reusing the same session without reusing an ink number, and finding an unlisted first drawing on reopening. Linux passed all 368 Core tests at this commit.
+- **Task 3.** The iPad folder checker looked inside the handwriting pictures on the passing Mac runs. It checked the session record, the files and their checksums, and the pictures' media tags. The walkthrough also checks that ink pictures have no alpha channel.
+- **Tasks 4 and 5.** The iPad walkthroughs cover one-finger writing without a page move, scrolling from a note, both layouts, handwriting across a pause, erasing, the cover, upright editing, and recovery. The iPhone handwriting walkthrough passed on both Macs and showed the existing block in both layouts. The iPhone offers typing only. [Focused phone run][stage3-phone-ink]
+- **Task 6.** The handwriting decision and the owner's checklist are in the repository. The Mac installer and walkthrough scripts passed Linux shell syntax checks. The eleven iPad page repairs had an independent reading, and the full stage-3 review led to changes to draft visibility, ink saving and recovery. [Independent iPad review][stage3-independent-review]
+
+### How it was checked
+
+- Apple silicon passed all four iPad walkthroughs and the required folder and media checks. On Intel the handwriting recovery and largest-text dark-mode walkthroughs passed. Earlier in the run, the test tool timed out after the pen tap, and the cover check caught the system window grip on an otherwise black screen. Xcode's extra diagnostics later stalled, so the Intel folder and media checks did not run. The screenshots from both Macs were reviewed. [Position-check run][stage3-position-run]
+- The next run repeated the two pen and cover walkthroughs. Both passed on both Macs, as did the required folder and media checks. The screenshots showed that the pen opened the writing area, three strokes left the page in place, and the keyboard shortcut brought up the cover. [Pen and cover repeat][stage3-pen-cover-run]
+- The independent review run showed the Home Screen and the same five strokes on return, with recording still under way, on both Macs. The upright edit stayed in place after the added stroke was saved. The test's only failure on both Macs was an incorrect simulator state assertion while Home was showing. The walk now captures that screen and checks the recording and the five strokes on return. [Independent review run][stage3-independent-run]
+- The full Mac run at `fca30de` passed all eight iPhone and five iPad walks on each kind of Mac, along with the required saved-folder and media checks and the unsigned device compile. The Intel iPad runner lost its connection on the first attempt and passed on a retry of the same commit. I reviewed the screenshots from both Macs. They show the five strokes still there on returning from Home, the complete largest-text draft in dark appearance, and the recovered first drawing on the page. Each iPad run saved nine opaque, white-backed ink pictures. The recovered drawing had three strokes with their original times and no audio position. The stylus, resting hand, and workbench import checks wait for the owner. [Full Mac run][stage3-full-run]
+
+[stage3-phone-ink]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48445814904
+[stage3-independent-review]: ../../reviews/2026-12-08/README.md#independent-review-of-the-ipad-page-repairs-10-december-2026
+[stage3-position-run]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48464854451
+[stage3-pen-cover-run]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48502246939
+[stage3-independent-run]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48520137741
+[stage3-full-run]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48525875829
