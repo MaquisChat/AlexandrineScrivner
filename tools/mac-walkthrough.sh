@@ -91,7 +91,7 @@ echo "== app project generation" | tee -a "$LOG"
 # afterwards for the files the app wrote. For the iPad suite, when there is none of that name:
 # any iPad mini, then any iPad.
 find_simulator() {
-  xcrun simctl list devices available -j 2>>"$LOG" | /usr/bin/python3 -c '
+  xcrun simctl list devices available -j 2> >(scrub >>"$LOG") | /usr/bin/python3 -c '
 import json, re, sys
 want, suite = sys.argv[1], sys.argv[2]
 found = []
@@ -120,7 +120,7 @@ found="$(find_simulator "$DEVICE")"
 if [ -z "$found" ] && [ "$SUITE" = "pad" ]; then
   # This Mac has no simulated iPad: one is made, on the newest system it has, an iPad mini if it can be.
   echo "== making a simulated iPad" | tee -a "$LOG"
-  wanted="$(xcrun simctl list -j runtimes 2>>"$LOG" | /usr/bin/python3 -c '
+  wanted="$(xcrun simctl list -j runtimes 2> >(scrub >>"$LOG") | /usr/bin/python3 -c '
 import json, sys
 runtimes = [r for r in json.load(sys.stdin).get("runtimes", [])
             if r.get("isAvailable") and r.get("identifier", "").startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
@@ -135,15 +135,15 @@ if runtimes:
 ')"
   if [ -n "$wanted" ]; then
     # shellcheck disable=SC2086
-    xcrun simctl create "Scrivner iPad" $wanted >>"$LOG" 2>&1 || true
+    xcrun simctl create "Scrivner iPad" $wanted >/dev/null 2> >(scrub >>"$LOG") || true
     found="$(find_simulator "Scrivner iPad")"
   fi
 fi
-[ -n "$found" ] || fail "there is no simulator called $DEVICE"
+[ -n "$found" ] || fail "the requested simulator was not found"
 SIMULATOR="${found%% *}"
 DEVICE="${found#* }"
-xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true        # already booted is fine
-xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || fail "the simulator did not start"
+xcrun simctl boot "$SIMULATOR" 2>&1 | scrub >>"$LOG" || true        # already booted is fine
+xcrun simctl bootstatus "$SIMULATOR" -b 2>&1 | scrub >>"$LOG" || fail "the simulator did not start"
 
 bundle="$(awk -F'= *' '/^BUNDLE_ID_PREFIX/ { print $2; exit }' App/Local.xcconfig).scrivner"
 
@@ -151,6 +151,13 @@ bundle="$(awk -F'= *' '/^BUNDLE_ID_PREFIX/ { print $2; exit }' App/Local.xcconfi
 app_files() {
   xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>/dev/null
 }
+
+# The simulator may still have the previous run's trace. Clear it before the watcher starts,
+# keeping the trace through all app launches within this run.
+files="$(app_files)" || files=""
+if [ -n "$files" ]; then
+  rm -f "$files/Library/Caches/walk-trace.txt" || fail "the old simulator trace could not be cleared"
+fi
 
 # While the walks run: when the app's own record says its main thread has stopped answering, a
 # sample of the app is taken (three at most), which shows where it is stuck.
@@ -288,10 +295,36 @@ simulator_was_not_ready() {
 # test system as before.
 SHOT_REQUESTS="$(mktemp -d /tmp/scrivner-shots.XXXXXX)" || SHOT_REQUESTS=""
 export TEST_RUNNER_SCRIVNER_SHOT_REQUESTS="$SHOT_REQUESTS"
+watcher=""
+photographer=""
+
+stop_walk_helpers() {
+  local helper
+  for helper in "$watcher" "$photographer"; do
+    [ -n "$helper" ] || continue
+    kill "$helper" 2>/dev/null || true
+    wait "$helper" 2>/dev/null || true
+  done
+  watcher=""
+  photographer=""
+  if [ -n "$SHOT_REQUESTS" ] && [ "$(cat /tmp/scrivner-shots-current 2>/dev/null)" = "$SHOT_REQUESTS" ]; then
+    rm -f /tmp/scrivner-shots-current
+  fi
+}
+
+# Keep captured pictures until they have been collected, even after stopping the helpers.
+clean_up_walk() {
+  stop_walk_helpers
+  [ -z "$SHOT_REQUESTS" ] || rm -rf "$SHOT_REQUESTS"
+}
+trap clean_up_walk EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # The same thing said a second way, for a test system that does not pass the first on. It is
 # taken away again once the walks are over, so that no later walk waits for a Mac that is not
 # listening.
-echo "$SHOT_REQUESTS" > /tmp/scrivner-shots-current
+[ -z "$SHOT_REQUESTS" ] || printf '%s\n' "$SHOT_REQUESTS" > /tmp/scrivner-shots-current
 take_pictures_when_asked() {
   local request stem
   [ -n "$SHOT_REQUESTS" ] || return 0
@@ -309,7 +342,7 @@ take_pictures_when_asked() {
   done
 }
 
-echo "== walkthrough on $DEVICE${WALKS:+ (only: $WALKS)}" | tee -a "$LOG"
+echo "== walkthrough on $DEVICE${WALKS:+ (only: $WALKS)}" | scrub | tee -a "$LOG"
 rm -rf "$RESULT" "$SHOTS" "$SHOTS-raw" "$SHOTS-small" build/logs/hang-sample-*.txt
 watch_for_a_hang &
 watcher=$!
@@ -326,9 +359,9 @@ while [ "$status" -ne 0 ] && [ "$attempt" -lt 3 ] && simulator_was_not_ready "$s
   attempt=$((attempt + 1))
   echo "== the simulator was not ready and the walks never began; trying again ($attempt of 3)" | tee -a "$LOG"
   if [ "$attempt" -eq 3 ]; then
-    xcrun simctl shutdown "$SIMULATOR" >>"$LOG" 2>&1 || true
-    xcrun simctl boot "$SIMULATOR" >>"$LOG" 2>&1 || true
-    xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || true
+    xcrun simctl shutdown "$SIMULATOR" 2>&1 | scrub >>"$LOG" || true
+    xcrun simctl boot "$SIMULATOR" 2>&1 | scrub >>"$LOG" || true
+    xcrun simctl bootstatus "$SIMULATOR" -b 2>&1 | scrub >>"$LOG" || true
   fi
   sleep 30
   rm -rf "$RESULT"
@@ -337,15 +370,13 @@ while [ "$status" -ne 0 ] && [ "$attempt" -lt 3 ] && simulator_was_not_ready "$s
   status=$?
 done
 walks_ran=1
-kill "$watcher" "$photographer" 2>/dev/null
-wait "$watcher" "$photographer" 2>/dev/null
-rm -f /tmp/scrivner-shots-current
+stop_walk_helpers
 
 # The pictures are kept whether or not every step passed: a failed step's picture says why.
 echo "== screenshots" | tee -a "$LOG"
 count=0
 if [ -d "$RESULT" ]; then
-  xcrun xcresulttool export attachments --path "$RESULT" --output-path "$SHOTS-raw" >>"$LOG" 2>&1 || true
+  xcrun xcresulttool export attachments --path "$RESULT" --output-path "$SHOTS-raw" 2>&1 | scrub >>"$LOG" || true
   if [ -f "$SHOTS-raw/manifest.json" ]; then
     count="$(/usr/bin/python3 - "$SHOTS-raw" "$SHOTS" <<'PY'
 import json, os, re, shutil, sys
@@ -427,7 +458,7 @@ if [ "$status" -ne 0 ]; then
     echo "== what the app had written when the walk failed" | tee -a "$LOG"
     rm -rf "$SESSIONS"
     mkdir -p "$SESSIONS"
-    cp -R "$files/Documents/Sessions/." "$SESSIONS/" 2>>"$LOG" || true
+    cp -R "$files/Documents/Sessions/." "$SESSIONS/" 2> >(scrub >>"$LOG") || true
     if [ "${SCRIVNER_PRINT_SCREENSHOTS:-0}" = "1" ]; then
       print_what_was_written
     fi
@@ -439,8 +470,8 @@ fi
 
 # What the app wrote. The last step of the walkthrough leaves one finished session behind for this.
 echo "== the session folders the app wrote" | tee -a "$LOG"
-xcrun simctl bootstatus "$SIMULATOR" -b >>"$LOG" 2>&1 || true
-container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2>>"$LOG")" \
+xcrun simctl bootstatus "$SIMULATOR" -b 2>&1 | scrub >>"$LOG" || true
+container="$(xcrun simctl get_app_container "$SIMULATOR" "$bundle" data 2> >(scrub >>"$LOG"))" \
   || fail "the app's files could not be found in the simulator"
 rm -rf "$SESSIONS"
 mkdir -p "$SESSIONS"
@@ -448,21 +479,26 @@ mkdir -p "$SESSIONS"
 # iPad does, and on the iPhone the one that shows a session with handwriting in it (which ran if
 # it was named, or if every walk ran).
 leaves_ink=0
+leaves_clips=0
 if [ "$SUITE" = "pad" ]; then
   leaves_ink=1
 else
   case " ${WALKS:-test7InkOnThePhone} " in
     *" test7InkOnThePhone "*) leaves_ink=1 ;;
   esac
+  case " ${WALKS:-test5AClip} " in
+    *" test3AWholeSession "*|*" test5AClip "*|*" test6ClosedDuringAClip "*) leaves_clips=1 ;;
+  esac
 fi
 if [ -n "$WALKS" ] && [ -z "$(ls -A "$container/Documents/Sessions" 2>/dev/null)" ]; then
   [ "$leaves_ink" = "0" ] || fail "a walk that leaves handwriting behind ran, but the app left no session folder for the checker"
+  [ "$leaves_clips" = "0" ] || fail "a walk that leaves clips behind ran, but the app left no session folder for the checker"
   echo "The walks that were run left no session folder behind; nothing for the checker to read." | tee -a "$LOG"
   let_the_log_catch_up
   echo "WALKTHROUGH OK (${count:-0} screenshots; only: $WALKS)"
   exit 0
 fi
-cp -R "$container/Documents/Sessions/." "$SESSIONS/" 2>>"$LOG" \
+cp -R "$container/Documents/Sessions/." "$SESSIONS/" 2> >(scrub >>"$LOG") \
   || fail "the app's Sessions folder could not be copied out of the simulator"
 
 if ! build_output="$(swift build --package-path Core --product scrivner-check 2>&1)"; then
@@ -494,10 +530,8 @@ photos_checked="$(find "$SESSIONS" -type f -path '*/photos/*' | wc -l | tr -d ' 
 clips_checked="$(find "$SESSIONS" -type f -path '*/video/*.mov' | wc -l | tr -d ' ')"
 ink_checked="$(find "$SESSIONS" -type f -path '*/ink/*.png' | wc -l | tr -d ' ')"
 # A walk that makes clips, or handwriting, must leave some behind, or the check above looked at nothing.
-if [ "$SUITE" = "phone" ]; then
-  case " ${WALKS:-test5AClip} " in
-    *" test5AClip "*) [ "$clips_checked" -gt 0 ] || fail "the clip walk ran but left no clip for the checker" ;;
-  esac
+if [ "$leaves_clips" = "1" ]; then
+  [ "$clips_checked" -gt 0 ] || fail "a walk that leaves clips behind ran, but no clip was left for the checker"
 fi
 if [ "$leaves_ink" = "1" ]; then
   [ "$ink_checked" -gt 0 ] || fail "a walk that leaves handwriting behind ran, but left no handwriting picture for the checker"

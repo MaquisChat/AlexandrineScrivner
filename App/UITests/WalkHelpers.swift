@@ -229,10 +229,15 @@ class Walk: XCTestCase {
     /// margin layout is the one showing.
     func startSessionInTheMarginLayout() {
         press(button("new-session"), "new-session")
-        if !element("recorder-state").waitForExistence(timeout: 30) {
+        let layout = element("layout-switch")
+        guard layout.waitForExistence(timeout: 90) else {
+            XCTFail("the session did not open")
+            return
+        }
+        if words(layout).hasPrefix("Layout: plain page") {
             press(button("layout-switch"), "layout-switch")
         }
-        XCTAssertTrue(element("recorder-state").waitForExistence(timeout: 90), "the session did not open")
+        XCTAssertTrue(element("recorder-state").waitForExistence(timeout: 90), "the times-in-the-margin page did not appear")
     }
 
     func hasKeyboard(_ element: XCUIElement) -> Bool {

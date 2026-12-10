@@ -80,6 +80,7 @@ scrub() {
     team="$(awk -F'= *' '/^DEVELOPMENT_TEAM/ { print $2; exit }' spike/Local.xcconfig)"
   fi
   SCRUB_UDID="${DEVICE_UDID:-}" SCRUB_ID="${DEVICE_ID:-}" SCRUB_NAME="${DEVICE_NAME:-}" \
+  SCRUB_SIMULATOR="${SIMULATOR:-}" SCRUB_SIMULATOR_NAME="${SCRIVNER_SIMULATOR:-}" \
   SCRUB_TEAM="$team" SCRUB_HOME="$HOME" SCRUB_USER="${USER:-}" \
   /usr/bin/python3 -u -c '
 import os, re, sys
@@ -87,6 +88,8 @@ pairs = [
     (os.environ.get("SCRUB_UDID", ""), "<device>"),
     (os.environ.get("SCRUB_ID", ""), "<device>"),
     (os.environ.get("SCRUB_NAME", ""), "<device name>"),
+    (os.environ.get("SCRUB_SIMULATOR", ""), "<simulator>"),
+    (os.environ.get("SCRUB_SIMULATOR_NAME", ""), "<simulator name>"),
     (os.environ.get("SCRUB_TEAM", ""), "<team>"),
     (os.environ.get("SCRUB_HOME", ""), "~"),
 ]
