@@ -5,6 +5,37 @@ run the checks on their own devices and to review the code. Read this page,
 then `docs/reviews/2026-12-08/README.md`, then the design in
 `docs/superpowers/specs/2026-11-23-field-notebook-recorder-design.md`.
 
+## Takeover status, 10 December 2026
+
+The latest [Mac checks run][latest-mac] finished at `9105d36`. Its logs and
+screenshots were read through the Personal GitHub connection.
+
+- All seven phone walks passed on both Macs, including the handwriting
+  walk. In both jobs the media checker then flagged the recovered clip's
+  length. On the Intel Mac the session listed 6.013 seconds, and the saved
+  video track confirmed that length. The header still listed only 1.013
+  seconds. There were five more pieces of video after that header.
+- The iPad handwriting and recovery walks passed on both Macs. The page
+  stability walk passed on Intel. On the other Mac, the test tool timed out
+  trying to get a screen snapshot.
+- The largest-text dark-mode walk failed on both Macs. Both failure
+  screenshots show a note with letters missing from “Large text.” One log
+  also shows the shortened note in the saved session. Where the letters
+  were lost is still open.
+
+A local change lets the checker on a Mac read through all the saved pieces
+of an interrupted clip. ExifTool still checks the other media tags. The
+Linux checker still reads the header length. The 349 Core tests passed on
+Linux, the app and tests passed the syntax check, and the checker passed on
+the worked example with media tags enabled.
+
+GitHub access was restored on 10 December. The first hosted Mac check of the
+change runs `test6ClosedDuringAClip` and `test7InkOnThePhone`. Read that run
+and look at its screenshots before moving on to the iPad failure. The
+remaining work is pending.
+
+[latest-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48359251637
+
 ## The owner
 
 - Not a programmer. Report in plain language, briefly, with no jargon.
