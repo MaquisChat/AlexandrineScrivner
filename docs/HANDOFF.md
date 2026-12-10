@@ -20,11 +20,10 @@ screenshots were read through the Personal GitHub connection.
   trying to get a screen snapshot.
 - The largest-text dark-mode walk failed on both Macs. Both failure
   screenshots show a note with letters missing from “Large text.” One log
-  also shows the shortened note in the saved session. Where the letters
-  were lost is still open.
+  also shows the shortened note in the saved session.
 
-A local change lets the checker on a Mac read through all the saved pieces
-of an interrupted clip. ExifTool still checks the other media tags. The
+The checker on a Mac now reads through all the saved pieces of an
+interrupted clip. ExifTool still checks the other media tags. The
 Linux checker still reads the header length. The 349 Core tests passed on
 Linux, the app and tests passed the syntax check, and the checker passed on
 the worked example with media tags enabled.
@@ -42,9 +41,51 @@ creation-date tag. This is the slow-start timing finding in the video
 review. The length check no longer reports a discrepancy. The screenshots
 from both Macs were checked.
 
-The next item is the iPad walk at the largest text size in dark appearance.
-The last full run shows a saved note with missing letters. Where the
-letters were lost is still open.
+The handoff rerun repeated both phone walks. They passed on both Macs,
+and I looked at the screenshots. Both media checks found the recovered
+movie header's creation time late again, by about two seconds on Intel
+and 34 seconds on Apple silicon. That remains a video review finding.
+[Phone rerun][phone-rerun]
+
+The old iPad dark-mode walk had saved a note with missing letters even
+though the note field kept the keyboard until the pen was selected. The
+walk now types into the note field directly and checks the whole draft
+before sending Return separately. It checks the exact same note on the
+page after taking up the pen. The Apple-silicon walk and folder checks
+passed. Its screenshots show the complete draft and the saved note
+beside the handwriting and photo, and the saved session has the full
+text. On Intel, the draft already read “Laretx.” before Return. The
+saved note matched that draft, so taking up the pen and saving the note
+did not cause this failure. I looked at the Intel screenshots as well.
+[Focused iPad run][pad-dark-mac]
+
+The diagnostic run kept the same typing and checks. Intel's trace shows
+that all eleven characters reached the note field, and the app wrote an
+older, shorter draft over four of them before the edits finished. The
+failure screenshots show the resulting partial note. The fix leaves the
+field alone until it has handed over the edit, then reads the current
+draft instead of a copy from the last redraw. The unchanged typing
+sequence passed on both Macs with the fix. Intel's trace shows all eleven
+characters in the field at Return with no rewrites. Its screenshots and
+session file show the full saved note beside the handwriting and photo.
+Both Macs passed the required folder and media checks.
+[Fix verification][pad3-fix-mac]
+
+The iPad walks now use positions to tell what is in view. Page drags
+begin in a visible part of the chosen row, and the checks still ask
+whether the controls can be reached. The typing trace was removed
+after verification. The next Mac run checks all four iPad walks.
+The largest draft is partly clipped by the header in some screenshots
+while the keyboard is up. Check that in the full stage-3 review.
+
+[pad3-fix-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48460043754
+[Diagnostic Mac run][pad3-input-mac]
+
+[pad3-input-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48456465567
+
+[phone-rerun]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48445814904
+
+[pad-dark-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48450182059
 
 [checker-mac]: https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48440584690
 
