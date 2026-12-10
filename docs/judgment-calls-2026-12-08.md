@@ -26,21 +26,21 @@ Everything below was decided without asking, because the instruction was to proc
 **Sound**
 
 - **A clip's sound is decided when it starts.** A clip made while recording is paused is silent and says so. *Why:* the format has one value per clip. *If wrong:* the format would need to say when a clip's sound stopped.
-- **Pausing in the middle of a clip does not end the clip.** The recorder then says "Paused · video without sound" and the camera view says "no sound". *Why:* the design says clips work while paused. *If wrong:* pausing could end the clip instead.
+- **Pausing in the middle of a clip does not end the clip.** The margin recorder says “Paused · video without sound”. The plain page says “Video without sound”, and the camera view puts “No sound” on its own line. *Why:* the design says clips work while paused. *If wrong:* pausing could end the clip instead.
 - **The checker now treats sound inside a clip that the page calls silent as a fault.** *Why:* it is the one fault here that records something you believed was off.
 
 **How a clip ends**
 
 - **"Leaving the screen" means the app going to the background.** Control Centre or a system alert does not end a clip. *Why:* a real camera keeps running through those. *If wrong:* a clip carries on under Control Centre.
-- **Stop stops the audio at once**, and the session closes when the clip's file is in. *Why:* nothing more must be heard after you have confirmed Stop.
-- **A clip that breaks but left something behind stays on the page**, marked as cut short; one that left nothing is taken off. Either way the page and a notice say so. An empty clip file is removed, because it holds nothing; no other file is ever deleted. *Why:* footage is never thrown away. *If wrong:* a clip that cannot play sits on the page until the session is deleted.
+- **Stop stops the audio at once.** The notebook normally closes once its files are ready. If a clip failed during Stop, it stays open with the notice. *Why:* nothing more must be heard after you have confirmed Stop, and a failure matters to the person who just filmed it.
+- **A clip that breaks but left something behind stays on the page**, marked as cut short. If it left nothing, the app removes its row and any empty file. The app shows a notice either way. *Why:* footage is kept even when it may not play. *If wrong:* a clip that cannot play sits on the page until the session is deleted.
 - **A clip cut off when the app is closed is kept**, with whatever length its file can still tell.
-- **The line "Video clip ended" is drawn like the location lines, not in the recording red.** *Why:* the audio carried on.
+- **The line “Video clip ended” is drawn like the location lines.** When only a clip was cut off, the page keeps the audio's previous Paused or Stopped state.
 
 **How it was checked**
 
 - **The plan was written here and then attacked by two independent reviewers** before anything was built. They found no blockers and forty-three defects, which were repaired in the plan. An earlier attempt to have two planners draft it in parallel hit the account's usage limit and stopped the session for some hours; after that, writing was done in one place and the reviewing kept independent.
-- **Both kinds of hosted Mac are asked for on every round**, an Intel one and an Apple-silicon one, because on some days one kind has no machine to give. A round limited to the walks being worked on takes a few minutes instead of half an hour.
+- **Both kinds of hosted Mac are asked for on every round**, an Intel one and an Apple-silicon one, because on some days one kind has no machine to give. Limiting a round to the walks being worked on leaves out unrelated walks. The focused iPad repeat took about 25 minutes on Apple silicon and 42 minutes on Intel. [iPad repeat](https://github.com/MaquisChat/AlexandrineScrivner/actions/runs/48502246939)
 - **A fault inside a photo or clip the app wrote now fails the automatic walkthrough.** Before, that report was for information only.
 - **A throwaway branch called `ci-probe` is still on GitHub.** It was used once to see which hosted Macs exist; this session is not allowed to delete branches there. It can be deleted from the GitHub website and nothing depends on it.
 
@@ -81,7 +81,8 @@ The full reasoning is in `docs/adr/0006-handwriting.md`. What you would try on t
 - **A block that is emptied is removed, with both its files.** This is the one case where the app deletes a file of a session it is keeping. *Why:* erased handwriting must not be shared or imported by accident. *If wrong:* the files could be kept and only the row removed.
 - **Nothing records that a block was changed, or what was erased.** Added strokes carry their own times. *If wrong:* the format would need a line for it.
 - **A changed block keeps its time and its place on the page**, even if its first stroke is erased.
-- **A block number may be used again after the app is closed and opened**, if the block that had it was emptied and removed. No file is ever overwritten by this. *If wrong:* the session would need to remember the highest number it ever used.
+- **A block number stays reserved until the app is closed**, even if its block was erased and the notebook was closed and reopened. After relaunch, the app starts with the files and rows still present. *Why:* the session format has no counter.
+- **The first stroke and erasures save immediately.** The first pending ordinary edit starts the two-second wait, and later edits share it. If a write fails, the drawing stays open for retry. Stop ends audio and video before waiting for the drawing.
 
 **Changing a block**
 
@@ -91,7 +92,7 @@ The full reasoning is in `docs/adr/0006-handwriting.md`. What you would try on t
 
 **After the app is closed in the middle of writing**
 
-- **The block is on the page when the session is next opened**, with every stroke that had reached its files. If the picture or the record disagrees with the drawing, the drawing wins and you are told. A stroke recovered this way keeps its time but has no place on the audio.
+- **The block is on the page when the session is next opened**, with every stroke that had reached its files. This includes a first drawing saved before its picture and page row. If the picture or the record disagrees with the drawing, the drawing wins and you are told. A recovered stroke keeps its time and has no place on the audio.
 
 **In the plain layout**
 
@@ -99,7 +100,7 @@ The full reasoning is in `docs/adr/0006-handwriting.md`. What you would try on t
 
 **The wording**
 
-- **"This phone" became "this device"** wherever the app might be on an iPad, and the device's name is taken from the system.
+- **“This phone” became “this device”** wherever the app might be on an iPad. Session metadata uses the hardware model, system version and app version.
 
 *Left for later, because only the real iPad and stylus can answer:*
 
