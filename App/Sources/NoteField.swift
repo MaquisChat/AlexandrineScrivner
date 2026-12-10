@@ -4,15 +4,13 @@ import UIKit
 /// The field notes are typed into: a plain text view. Return is taken directly as "this note is
 /// finished", so the keyboard stays up between notes and a note is handed over exactly once.
 struct NoteField: UIViewRepresentable {
-    let text: String
+    @ObservedObject var session: SessionModel
     let font: UIFont
     let color: UIColor
     /// Says when the keyboard is wanted, and is told whether the owner is writing.
     let focus: WritingFocus
     /// Changes whenever the keyboard is asked for, so that the field is looked at again.
     let focusRequest: Int
-    let onChange: (String) -> Void
-    let onReturn: () -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -27,6 +25,7 @@ struct NoteField: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.font = font
         view.textColor = color
+        view.text = session.draft
         view.accessibilityIdentifier = "note-field"
         view.accessibilityLabel = "Note"
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -39,13 +38,7 @@ struct NoteField: UIViewRepresentable {
 
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.parent = self
-        // Never while the keyboard is part-way through composing a character.
-        if view.text != text, view.markedTextRange == nil {
-            #if targetEnvironment(simulator)
-            context.coordinator.traceTyping("view updated from \((view.text ?? "").utf16.count) to \(text.utf16.count) units")
-            #endif
-            view.text = text
-        }
+        context.coordinator.syncDraft(in: view)
         if view.font != font {
             view.font = font
         }
@@ -77,8 +70,10 @@ struct NoteField: UIViewRepresentable {
         return CGSize(width: width, height: max(fitted.height, 44))
     }
 
+    @MainActor
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: NoteField
+        private var publishingEdit = false
 
         #if targetEnvironment(simulator)
         // The dark-mode walk can trace counts and timings without writing to disk between keys.
@@ -105,6 +100,18 @@ struct NoteField: UIViewRepresentable {
             self.parent = parent
         }
 
+        func syncDraft(in view: UITextView) {
+            // SwiftUI can redraw while the delegate is still handing over an edit. Leave UIKit's
+            // new text alone until the model has it, and read the current draft after a redraw.
+            guard !publishingEdit, view.markedTextRange == nil else { return }
+            let draft = parent.session.draft
+            guard view.text != draft else { return }
+            #if targetEnvironment(simulator)
+            traceTyping("view updated from \((view.text ?? "").utf16.count) to \(draft.utf16.count) units")
+            #endif
+            view.text = draft
+        }
+
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             #if targetEnvironment(simulator)
             traceTyping("edit: \((textView.text ?? "").utf16.count) units, replace \(range.length) at \(range.location) with \(text.utf16.count), Return: \(text == "\n")")
@@ -112,8 +119,10 @@ struct NoteField: UIViewRepresentable {
             if text == "\n" {
                 // Emptied here and now, so a key pressed straight after Return starts the next
                 // note on a clean line rather than on top of the one just finished.
+                publishingEdit = true
                 textView.text = ""
-                parent.onReturn()
+                parent.session.noteFinished()
+                publishingEdit = false
                 #if targetEnvironment(simulator)
                 flushTypingTrace()
                 #endif
@@ -126,10 +135,14 @@ struct NoteField: UIViewRepresentable {
             #if targetEnvironment(simulator)
             traceTyping("edit applied: \((textView.text ?? "").utf16.count) units")
             #endif
-            parent.onChange(textView.text ?? "")
+            publishingEdit = true
+            parent.session.noteChanged(textView.text ?? "")
+            publishingEdit = false
             #if targetEnvironment(simulator)
             traceTyping("model update returned")
             #endif
+            // Pasting several paragraphs leaves only the last one in the draft.
+            syncDraft(in: textView)
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -266,10 +279,8 @@ struct NoteEntry: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            NoteField(text: session.draft, font: Theme.noteUIFont(size), color: Theme.inkUI,
-                      focus: focus, focusRequest: focus.request,
-                      onChange: { session.noteChanged($0) },
-                      onReturn: { session.noteFinished() })
+            NoteField(session: session, font: Theme.noteUIFont(size), color: Theme.inkUI,
+                      focus: focus, focusRequest: focus.request)
         }
     }
 }
